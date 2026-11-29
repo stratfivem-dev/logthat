@@ -1,4 +1,4 @@
-const C = 'dl-v18';
+const C = 'dl-v19';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
 self.addEventListener('fetch', (e) => {

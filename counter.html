@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Counter · Delivery Log</title>
+<title>Counter · logthat</title>
 <link rel="icon" href="favicon.ico" sizes="any">
-<link rel="stylesheet" href="style.css?v=6">
-<link rel="stylesheet" href="counter.css?v=6">
+<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="counter.css?v=7">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 </head>
 <body class="counter">
@@ -19,50 +19,84 @@
   </div>
 
   <div id="noaccess" class="card narrow hide">
-    <b>This account isn’t set up as a counter.</b>
-    <p class="mut">Ask the person who runs the system to add you to the team as a counter.</p>
+    <b>This account isn’t set up for the counter page.</b>
+    <p class="mut">Ask your admin to add you to a branch as Counter or Branch manager.</p>
     <button class="g" id="out2">Sign out</button>
   </div>
 
   <div id="app" class="hide">
-    <div class="top"><h1>Counter</h1>
+    <div class="ctop noprint">
+      <h1>Counter</h1>
+      <select id="team" class="hide" style="width:auto;margin:0"></select>
+      <span class="mut" id="teamname"></span>
+      <div class="ctabs"><button class="g s on" data-v="live">Live</button><button class="g s" data-v="stats">Stats</button><button class="g s" data-v="shops">Stock &amp; shops</button></div>
+      <span class="grow"></span>
+      <div class="row cpsi"><input id="psiq" placeholder="Look up a PSI" inputmode="decimal" style="margin:0"><button class="g" id="psigo">Find</button></div>
       <input id="day" type="date" style="width:auto;margin:0">
       <button class="g s" id="print">Print</button>
       <button class="g s" id="out">Sign out</button>
     </div>
+    <h2 class="printonly" id="printtitle"></h2>
 
-    <div id="keybox" class="card hide">
-      <b>Add your Google Maps key</b>
-      <p class="mut" style="margin:6px 0 10px">Needed for shop search. It’s saved only in this browser.</p>
+    <div id="keybox" class="card hide noprint">
+      <b>No Google key for this branch</b>
+      <p class="mut" style="margin:6px 0 10px">Needed for shop search and the map. An admin can set one for the branch on the Admin page, or paste one here for this browser only.</p>
       <input id="keyin" placeholder="Paste key here">
       <button id="keysave" style="width:100%">Save key</button>
     </div>
 
-    <div class="cgrid">
-      <div class="noprint">
+    <!-- LIVE -->
+    <div id="v-live" class="clive">
+      <aside class="noprint">
         <div class="card">
           <b>Send a delivery</b>
           <div class="mut" style="margin:12px 0 6px">Driver</div>
           <select id="driver"></select>
           <div class="mut" style="margin:6px 0">Shop</div>
           <input id="cfilter" placeholder="Filter saved shops">
-          <div id="cchips" class="chips" style="max-height:150px;overflow:auto;margin-bottom:10px"></div>
+          <div id="cchips" class="chiprow"></div>
           <div id="csearch"><input id="plain" placeholder="Search a shop"></div>
-          <label id="cmech" class="mut hide" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="cmechon" checked style="width:auto;margin:0"> Car businesses only (faster)</label>
-          <div id="csel" class="mut"></div>
-          <div id="cpsis"><input class="cpsi" placeholder="PSI" inputmode="decimal"></div>
-          <input id="cnote" placeholder="Note for the driver (optional)">
-          <div class="row"><button class="g" id="cmore">+ PSI</button><button id="send" style="flex:1">Send to driver</button></div>
+          <label id="cmech" class="mut hide" style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="cmechon" checked style="width:auto;margin:0"> Car businesses only (faster)</label>
+          <div id="csel" class="mut" style="margin-bottom:8px"></div>
+          <input id="cpsi" placeholder="PSI · put a dot between several" inputmode="decimal"><div class="chips" id="cpsichips"></div>
+          <input id="cnote" placeholder="Note for the driver (optional)" style="margin-top:8px">
+          <button id="send" style="width:100%">Send to driver</button>
         </div>
+      </aside>
+      <section id="boards" class="boards"></section>
+      <section class="card mapcard noprint">
+        <div class="row sp"><b>Map</b><span class="mut" id="mapnote"></span></div>
+        <div id="cmap"></div>
+        <div id="legend" class="row" style="flex-wrap:wrap;gap:10px;margin-top:10px"></div>
+      </section>
+    </div>
+
+    <!-- STATS -->
+    <div id="v-stats" class="hide">
+      <div class="card">
+        <div class="row sp"><b>Drivers</b><span class="row"><span class="mut" id="statsnote"></span><button class="g s noprint" id="csv">⬇ Export this month</button></span></div>
+        <div id="statstable" style="overflow:auto"></div>
       </div>
-      <div>
-        <div id="boards" class="boards"></div>
+      <div class="cgrid2">
+        <div class="card"><b>Top shops this month</b><div id="topshops"></div></div>
+        <div class="card"><b>Not delivered this month</b><div id="reasons"></div></div>
       </div>
+    </div>
+
+    <!-- STOCK & SHOPS -->
+    <div id="v-shops" class="hide cshops">
+      <div class="card">
+        <b>Shops</b>
+        <input id="sfilter" placeholder="Filter shops" style="margin:10px 0">
+        <label class="mut" style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="lowonly" style="width:auto;margin:0"> Only shops low on stock</label>
+        <div id="slist"></div>
+      </div>
+      <div class="card" id="spanel"><p class="mut">Pick a shop to see its stock, deliveries and returns.</p></div>
     </div>
   </div>
 </main>
 <dialog id="dlg"><div id="dlgbody"></div></dialog>
 <div class="toast" id="toast"></div>
-<script src="counter.js?v=6"></script>
+<script src="counter.js?v=7"></script>
 </body>
 </html>

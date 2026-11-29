@@ -1,15 +1,54 @@
-body.counter{padding-bottom:32px}
-.wide{max-width:1180px;margin:0 auto;padding:0 20px}
+body.counter{padding:18px 0 32px}
+.wide{max-width:1640px;margin:0 auto;padding:0 20px}
 .narrow{max-width:420px;margin:60px auto}
-.cgrid{display:grid;grid-template-columns:380px 1fr;gap:20px;align-items:start}
-@media(max-width:900px){.cgrid{grid-template-columns:1fr}}
-.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
-.boards .card{margin:0}
-.chips{display:flex;flex-wrap:wrap;gap:8px}
+.ctop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px}
+.ctop h1{margin-right:4px}
+.ctop .grow{flex:1}
+.ctabs{display:flex;gap:6px}
+.ctabs button.on{background:var(--acc);color:var(--on)}
+.cpsi input{width:190px}
+.clive{display:grid;grid-template-columns:340px minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.clive aside .card,.mapcard{margin:0}
+.mapcard{position:sticky;top:16px}
+#cmap{height:calc(100vh - 210px);min-height:360px;border-radius:12px;margin-top:10px}
+@media(max-width:1400px){.clive{grid-template-columns:330px minmax(0,1fr)}.mapcard{grid-column:1/-1;position:static}#cmap{height:420px}}
+@media(max-width:860px){.clive{grid-template-columns:1fr}.cpsi input{width:140px}}
+.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;align-items:start}
+.boards .card{margin:0;border-top:4px solid var(--dc,var(--acc))}
+.chiprow{display:flex;flex-wrap:wrap;gap:8px;max-height:150px;overflow:auto;margin-bottom:10px}
 .bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 10px}
-.bar>i{display:block;height:100%;background:var(--acc)}
+.bar>i{display:block;height:100%;background:var(--dc,var(--acc))}
 .ln{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
 .ln:first-of-type{border-top:0}
 .sec{margin:12px 0 2px;font-size:12.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
-.bad{color:#e08a8a}
-@media print{.noprint,.top button,.top input{display:none!important}.cgrid{display:block}body{background:#fff;color:#000}.card{box-shadow:none;border:1px solid #ccc}}
+.bad{color:var(--warn);font-weight:600}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--dc);margin-right:6px;vertical-align:baseline}
+.kv{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;color:var(--mut)}
+.kv b{color:var(--ink)}
+table.st{border-collapse:collapse;width:100%;font-size:14.5px;margin-top:10px;font-variant-numeric:tabular-nums}
+table.st th,table.st td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.st th:first-child,table.st td:first-child{text-align:left}
+table.st thead th{font-size:12.5px;color:var(--mut);font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+table.st .grp{border-left:1px solid var(--line)}
+table.st tfoot td{font-weight:700}
+.cgrid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.cgrid2 .card{margin:0}
+@media(max-width:860px){.cgrid2{grid-template-columns:1fr}}
+.cshops{display:grid;grid-template-columns:360px minmax(0,1fr);gap:16px;align-items:start}
+.cshops>.card{margin:0}
+@media(max-width:860px){.cshops{grid-template-columns:1fr}}
+.srow2{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:10px 6px;border-radius:10px;background:transparent;color:var(--ink);min-height:0;font-weight:500;text-align:left;white-space:normal}
+.srow2:hover,.srow2.on{background:var(--accbg)}
+.printonly{display:none}
+@media print{
+  .noprint,.ctop{display:none!important}
+  .printonly{display:block;margin:0 0 12px}
+  .clive{display:block}
+  .boards{display:block}
+  .boards .card{break-inside:avoid;margin-bottom:12px}
+  body{background:#fff;color:#000;padding:0}
+  .card{box-shadow:none;border:1px solid #ccc}
+  #v-stats,#v-shops{display:none!important}
+}
+.boards .card>.row.sp:first-child>b{text-transform:none;letter-spacing:0;color:var(--ink);font-size:17px}
+.cpsi input{background:var(--card)}

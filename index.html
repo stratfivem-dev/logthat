@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <main>
@@ -43,7 +43,7 @@
         </div>
       </div>
       <div class="card">
-        <div class="row sp"><b>Quick add</b><button class="g s" id="shopedit">✎ Edit</button></div>
+        <div class="row sp"><b>Quick add</b><span class="row"><button class="g s" id="shopnew">＋ New shop</button><button class="g s" id="shopedit">✎ Edit</button></span></div>
         <input id="shopfilter" placeholder="Filter shops" style="margin:8px 0">
         <div id="shopchips" class="row" style="flex-wrap:wrap;max-height:190px;overflow:auto"></div>
       </div>
@@ -207,6 +207,7 @@ async function start(){
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   window.addEventListener('online',()=>{flush();syncNotes()});setInterval(flush,30000);
   await flush();await Promise.all([loadStops(),loadLogs()]);
+  {const st=SET.prefs&&SET.prefs.start,nb=st&&document.querySelector('.nav [data-t="'+st+'"]');if(nb&&!nb.classList.contains('hide'))setTab(st)}
   await loadTeamKey();setupMaps();
 }
 
@@ -326,7 +327,7 @@ function renderStops(){
     const head=`<div class="row sp"><b>${i+1}. ${shopLink(shopKey(s),s.shop_name)}</b>${s.done?'':`<span class="row"><button class="g s" data-up="${s.id}">▲</button><button class="g s" data-dn="${s.id}">▼</button><button class="g s" data-rm="${s.id}">✕</button></span>`}</div>`;
     if(s.done)return `<div class="stop done">${head}<div class="mut">${s.status==='failed'?'Not delivered · '+esc(s.reason||''):'Delivered · '+esc(pf(s.psi))}</div>${undoMap[s.id]?`<button class="g s" data-undo="${s.id}" style="margin-top:6px">↶ Undo</button>`:''}</div>`;
     const dp=(drafts[s.id]||{}).psi,pv=(dp&&dp.length?dp.filter(Boolean).join('.'):(s.psi||[]).join('.')),low=lowOf(shopKey(s));
-    return `<div class="stop">${head}${s.assigned_by?'<div class="mut">📥 From the counter</div>':''}${s.address?`<div class="mut">${esc(s.address)}</div>`:''}${low.length?`<button class="g s warn" data-stock="${esc(shopKey(s))}" style="margin-top:6px">🔧 ${low.length} low on stock</button>`:''}<div class="sps" data-id="${s.id}"><input class="sp-in" data-id="${s.id}" value="${esc(pv)}" placeholder="PSI · put a dot between several" inputmode="decimal"><div class="chips">${chipHtml(pv)}</div></div><input class="sp-note" data-id="${s.id}" value="${esc(((drafts[s.id]||{}).note??s.note)||'')}" placeholder="Note (optional)"><div class="row"><button class="g" data-cam="${s.id}">📷</button><a class="btn" href="${navUrl(s)}" target="_blank" rel="noopener">🧭</a><button data-ok="${s.id}" style="flex:1">✓ Delivered</button></div><button class="g s" data-fail="${s.id}" style="margin-top:10px">Couldn’t deliver</button></div>`;
+    return `<div class="stop">${head}${s.assigned_by?'<div class="mut">📥 From the counter</div>':''}${s.address?`<div class="mut addr">${esc(s.address)}</div>`:''}${low.length?`<button class="g s warn" data-stock="${esc(shopKey(s))}" style="margin-top:6px">🔧 ${low.length} low on stock</button>`:''}<div class="sps" data-id="${s.id}"><input class="sp-in" data-id="${s.id}" value="${esc(pv)}" placeholder="PSI · put a dot between several" inputmode="decimal"><div class="chips">${chipHtml(pv)}</div></div><input class="sp-note" data-id="${s.id}" value="${esc(((drafts[s.id]||{}).note??s.note)||'')}" placeholder="Note (optional)"><div class="row"><button class="g" data-cam="${s.id}">📷</button><a class="btn navbtn" href="${navUrl(s)}" target="_blank" rel="noopener">🧭</a><button data-ok="${s.id}" style="flex:1">✓ Delivered</button></div><button class="g s" data-fail="${s.id}" style="margin-top:10px">Couldn’t deliver</button></div>`;
   }).join('')||'<p class="mut">No stops yet. Tap a shop in Quick add, or search below.</p>';
   $('clrdone').classList.toggle('hide',!stops.some(s=>s.done));const nTodo=stops.filter(s=>!s.done).length;$('sortnear').classList.toggle('hide',nTodo<2);$('openrun').classList.toggle('hide',nTodo<1);renderRet();
   try{localStorage.setItem('dlstops',JSON.stringify(stops))}catch(e){}
@@ -489,12 +490,29 @@ $('shopfilter').oninput=renderShops;$('rshopfilter').oninput=renderShops;
 $('shopedit').onclick=()=>{editShops=!editShops;$('shopedit').textContent=editShops?'Done':'✎ Edit';renderShops()};
 
 /* ---------- settings + Teams ---------- */
-let SET={timezone:'Pacific/Auckland',email_on:true,email_to:'',email_time:'16:55',display_name:'',teams_on:false,teams_webhook:'',teams_list:true,teams_delivered:true,teams_pickups:false,teams_eod:false,weekly_on:false,app_mode:'driver',base_name:'',base_lat:null,base_lng:null,base_return:true};
+const ACCENTS=[['blue','Blue'],['teal','Teal'],['green','Green'],['purple','Purple'],['orange','Orange'],['red','Red'],['grey','Grey']];
+const TABS=[['round','Round'],['run','To deliver'],['ret','Returns'],['stock','Stock'],['map','Map'],['log','Log']];
+function readPrefs(){
+  if(!$('p-theme'))return SET.prefs||{};
+  return {theme:$('p-theme').value,accent:$('p-acc').value,size:$('p-size').value,start:$('p-start').value||'',
+    hidden:[...document.querySelectorAll('#dlgbody [data-tab]')].filter(x=>!x.checked).map(x=>x.dataset.tab),
+    noAddr:!$('p-addr').checked,noStock:!$('p-stock').checked,noNav:!$('p-nav').checked,compact:$('p-compact').checked};
+}
+function applyPrefs(P){
+  P=P||{};const h=document.documentElement,b=document.body;
+  if(P.theme==='light'||P.theme==='dark')h.dataset.theme=P.theme;else delete h.dataset.theme;
+  h.dataset.accent=P.accent&&P.accent!=='blue'?P.accent:'';
+  b.classList.toggle('ts-l',P.size==='l');b.classList.toggle('ts-xl',P.size==='xl');
+  b.classList.toggle('hide-addr',!!P.noAddr);b.classList.toggle('hide-stockbtn',!!P.noStock);b.classList.toggle('hide-navbtn',!!P.noNav);b.classList.toggle('compact',!!P.compact);
+  const m=document.querySelector('meta[name=theme-color]');if(m)m.content=getComputedStyle(b).backgroundColor;
+}
+let SET={timezone:'Pacific/Auckland',email_on:true,email_to:'',email_time:'16:55',display_name:'',teams_on:false,teams_webhook:'',teams_list:true,teams_delivered:true,teams_pickups:false,teams_eod:false,weekly_on:false,monthly_on:false,teams_weekly:false,teams_monthly:false,prefs:{},app_mode:'driver',base_name:'',base_lat:null,base_lng:null,base_return:true};
 try{SET={...SET,...JSON.parse(localStorage.getItem('dlset')||'{}')}}catch(e){}
+applyPrefs(SET.prefs);
 const okHook=u=>{try{const h=new URL(u);return h.protocol==='https:'&&/(\.logic\.azure\.com|\.powerplatform\.com|\.webhook\.office\.com|\.office\.com)$/.test(h.hostname)}catch(e){return false}};
-const fixNulls=o=>{for(const k in o)if(o[k]===null&&k!=='base_lat'&&k!=='base_lng')o[k]=k==='base_return'?true:typeof SET[k]==='boolean'?false:'';return o};
+const fixNulls=o=>{for(const k in o)if(o[k]===null&&k!=='base_lat'&&k!=='base_lng')o[k]=k==='base_return'?true:k==='prefs'?{}:typeof SET[k]==='boolean'?false:'';return o};
 let baseTmp=null;
-function applySettings(){applyMode();$('sendlist').classList.toggle('hide',!(SET.teams_on&&SET.teams_webhook&&SET.teams_list));$('tsum').classList.toggle('hide',!(SET.teams_on&&SET.teams_webhook))}
+function applySettings(){applyPrefs(SET.prefs);applyMode();$('sendlist').classList.toggle('hide',!(SET.teams_on&&SET.teams_webhook&&SET.teams_list));$('tsum').classList.toggle('hide',!(SET.teams_on&&SET.teams_webhook))}
 $('tsum').onclick=async()=>{
   if(!logs.length&&!pickups.length)return toast('Nothing to send for this day.');
   const r=await sb.functions.invoke('send-log',{body:{day,teams:true}});
@@ -526,13 +544,14 @@ async function saveSettings(close){
   const hook=$('s-hook').value.trim();
   if(hook&&!okHook(hook)){toast('That doesn’t look like a Teams workflow address.',7000);return false}
   const {data:u}=await sb.auth.getUser();
-  const row={user_id:u.user.id,display_name:$('s-name').value.trim()||null,timezone:$('s-tz').value,email_on:$('s-eon').checked,email_to:$('s-eto').value.trim()||null,email_time:$('s-etime').value||'16:55',teams_on:$('s-ton').checked&&!!hook,teams_webhook:hook||null,teams_list:$('s-tl').checked,teams_delivered:$('s-td').checked,teams_pickups:$('s-tp').checked,teams_eod:$('s-teod').checked,weekly_on:$('s-weekly').checked,app_mode:$('s-mode').value};
+  const row={user_id:u.user.id,display_name:$('s-name').value.trim()||null,timezone:$('s-tz').value,email_on:$('s-eon').checked,email_to:$('s-eto').value.trim()||null,email_time:$('s-etime').value||'16:55',teams_on:$('s-ton').checked&&!!hook,teams_webhook:hook||null,teams_list:$('s-tl').checked,teams_delivered:$('s-td').checked,teams_pickups:$('s-tp').checked,teams_eod:$('s-teod').checked,weekly_on:$('s-weekly').checked,app_mode:$('s-mode').value,monthly_on:$('s-monthly').checked,teams_weekly:$('s-tweekly').checked,teams_monthly:$('s-tmonthly').checked,prefs:readPrefs()};
   const bs=baseTmp||{name:SET.base_name||null,lat:SET.base_lat??null,lng:SET.base_lng??null};
   Object.assign(row,{base_name:bs.name||null,base_lat:bs.lat??null,base_lng:bs.lng??null,base_return:$('s-bret').checked});
   let r=await sb.from('settings').upsert(row,{onConflict:'user_id'});
-  if(r.error&&/(base_|app_mode)/.test(r.error.message)){
-    const mode=row.app_mode;
-    ['base_name','base_lat','base_lng','base_return','app_mode'].forEach(k=>delete row[k]);
+  if(r.error&&/(base_|app_mode|monthly|teams_weekly|prefs)/.test(r.error.message)){
+    const mode=row.app_mode,pr=row.prefs;
+    ['base_name','base_lat','base_lng','base_return','app_mode','monthly_on','teams_weekly','teams_monthly','prefs'].forEach(k=>delete row[k]);
+    SET.prefs=pr;
     r=await sb.from('settings').upsert(row,{onConflict:'user_id'});
     if(!r.error){SET.app_mode=mode;setTimeout(()=>toast('Saved, but some settings need the new SQL run in Supabase first.',9000),300)}
   }
@@ -541,6 +560,7 @@ async function saveSettings(close){
   applySettings();baseTmp=null;updKm();
   const gk=$('s-gkey').value.trim();
   if(gk){localStorage.setItem('gmkey',gk);toast('Saved. Reloading…');setTimeout(()=>location.reload(),600);return true}
+  applyPrefs(SET.prefs);applyMode();
   if(close){$('dlg').close();toast('Settings saved.')}
   return true;
 }
@@ -551,6 +571,7 @@ function openSettings(){
   const times=[];for(let h=5;h<=23;h++)for(const m of [0,15,30,45])times.push(String(h).padStart(2,'0')+':'+String(m).padStart(2,'0'));
   const cur=SET.email_time||'16:55';if(!times.includes(cur))times.push(cur);times.sort();
   const lab=t=>{const [h,m]=t.split(':').map(Number);return ((h+11)%12+1)+':'+String(m).padStart(2,'0')+' '+(h<12?'am':'pm')};
+  const P=SET.prefs||{};
   const sw=(id,on)=>`<label class="switch"><input type="checkbox" id="${id}" ${on?'checked':''}><span></span></label>`;
   const row=(t,sub,ctl,f)=>`<div class="srow"${f?` data-for="${f}"`:''}><div class="stxt"><b>${t}</b>${sub?`<small>${sub}</small>`:''}</div>${ctl}</div>`;
   const opt=(v,t,on)=>`<option value="${v}" ${on?'selected':''}>${t}</option>`;
@@ -561,11 +582,24 @@ function openSettings(){
    ${row('I use this app as','Sales reps get a weekly round instead of deliveries',`<select class="sin" id="s-mode">${opt('driver','Delivery driver',SET.app_mode!=='rep')}${opt('rep','Sales rep',SET.app_mode==='rep')}</select>`)}
    ${row('Time zone','For emails and Teams times',`<select class="sin" id="s-tz">${zones.map(z=>opt(z,z.replace('_',' '),z===SET.timezone)).join('')}</select>`)}
   </div>
-  <div class="slabel">End of day</div><div class="sgroup">
+  <div class="slabel">Look and layout</div><div class="sgroup">
+   ${row('Theme','',`<select class="sin" id="p-theme">${opt('auto','Match my phone',!P.theme||P.theme==='auto')}${opt('light','Light',P.theme==='light')}${opt('dark','Dark',P.theme==='dark')}</select>`)}
+   ${row('Colour','',`<select class="sin" id="p-acc">${ACCENTS.map(([k,l])=>opt(k,l,(P.accent||'blue')===k)).join('')}</select>`)}
+   ${row('Text size','',`<select class="sin" id="p-size">${opt('n','Normal',!P.size||P.size==='n')}${opt('l','Large',P.size==='l')}${opt('xl','Extra large',P.size==='xl')}</select>`)}
+   ${row('Open on','The tab you see first',`<select class="sin" id="p-start">${opt('','Default',!P.start)}${TABS.map(([k,l])=>opt(k,l,P.start===k)).join('')}</select>`)}
+   <div class="srow" style="display:block"><div class="stxt"><b>Tabs to show</b><small>Hide the ones you don’t use</small></div><div class="row" style="flex-wrap:wrap;margin-top:8px">${TABS.map(([k,l])=>`<label class="tabchk"><input type="checkbox" data-tab="${k}" ${(P.hidden||[]).includes(k)?'':'checked'}> ${l}</label>`).join('')}</div></div>
+   ${row('Show addresses on cards','',sw('p-addr',!P.noAddr))}
+   ${row('Show stock buttons','',sw('p-stock',!P.noStock))}
+   ${row('Show 🧭 navigate buttons','',sw('p-nav',!P.noNav))}
+   ${row('Compact cards','Fit more on the screen',sw('p-compact',!!P.compact))}
+  </div>
+  <div class="slabel">Reports by email</div><div class="sgroup">
    ${row('Send time','For the email and the Teams summary',`<select class="sin" id="s-etime">${times.map(t=>opt(t,lab(t),t===cur)).join('')}</select>`)}
    ${row('Email me the day’s log','',sw('s-eon',SET.email_on))}
    ${row('Send to','Blank uses your login email',`<input class="sin" id="s-eto" type="email" value="${esc(SET.email_to)}" placeholder="you@example.com">`,'s-eon')}
    ${row('Friday weekly summary','A week of deliveries by day and by shop',sw('s-weekly',SET.weekly_on))}
+   ${row('Monthly summary','On the 1st, for the month before',sw('s-monthly',SET.monthly_on))}
+   <div class="srow"><div class="stxt"><b>Send now</b><small>To email, and Teams if it’s on</small></div><span class="row"><button class="g s" id="s-nowk">This week</button><button class="g s" id="s-nomo">Last month</button></span></div>
   </div>
   <div class="slabel">Teams</div><div class="sgroup">
    ${row('Post to my Teams chat','',sw('s-ton',SET.teams_on))}
@@ -574,6 +608,8 @@ function openSettings(){
    ${row('Each delivery','Posted with the time and run progress',sw('s-td',SET.teams_delivered),'s-ton')}
    ${row('Each return','',sw('s-tp',SET.teams_pickups),'s-ton')}
    ${row('End-of-day summary','',sw('s-teod',SET.teams_eod),'s-ton')}
+   ${row('Weekly summary','Fridays at your send time',sw('s-tweekly',SET.teams_weekly),'s-ton')}
+   ${row('Monthly summary','On the 1st, for the month before',sw('s-tmonthly',SET.teams_monthly),'s-ton')}
    <div class="srow" data-for="s-ton"><button class="g s" id="s-test">Send a test message</button></div>
   </div>
   <div class="slabel">Kilometres</div><div class="sgroup">
@@ -605,6 +641,9 @@ function openSettings(){
   $('s-save').onclick=()=>saveSettings(true);
   $('s-out').onclick=signOut;
   $('s-pw').onclick=()=>setPassword(false);
+  ['p-theme','p-acc','p-size','p-addr','p-stock','p-nav','p-compact'].forEach(id=>$(id).addEventListener('change',()=>applyPrefs(readPrefs())));
+  const sendNow=async(report,b)=>{if(!await saveSettings(false))return;b.disabled=true;const {data,error}=await sb.functions.invoke('send-log',{body:{report}});b.disabled=false;toast(error||(data&&data.error)?'Couldn’t send. Is the latest send-log function deployed?':data&&data.sent?'Sent to '+data.to.join(' and ')+'.':'Nothing was sent. Check email or Teams is on.',8000)};
+  $('s-nowk').onclick=e=>sendNow('weekly',e.target);$('s-nomo').onclick=e=>sendNow('monthly',e.target);
   $('s-test').onclick=async()=>{
     if(!$('s-hook').value.trim())return toast('Paste your Teams workflow address first.');
     if(!await saveSettings(false))return;
@@ -722,7 +761,7 @@ async function onPick(e){
   try{
     const p=e.placePrediction?e.placePrediction.toPlace():e.place;
     await p.fetchFields({fields:['displayName','formattedAddress','location','id']});
-    picked={name:p.displayName,address:p.formattedAddress,lat:p.location.lat(),lng:p.location.lng(),place_id:p.id};
+    picked={name:knownName(p.id,p.displayName),address:p.formattedAddress,lat:p.location.lat(),lng:p.location.lng(),place_id:p.id};
   }catch(err){toast('Couldn’t load that place. Try again.')}
 }
 function fillFields(c,cls,id,list){
@@ -773,7 +812,7 @@ function mountRet(){
   const o={includedRegionCodes:['nz'],locationBias:{center:{lat:-39.35,lng:174.2},radius:50000}};
   if($('mechonly').checked)o.includedPrimaryTypes=['car_repair','car_dealer','car_wash','gas_station'];
   const el=new G.places.PlaceAutocompleteElement(o);
-  const h=async e=>{try{const p=e.placePrediction?e.placePrediction.toPlace():e.place;await p.fetchFields({fields:['displayName','formattedAddress','location','id']});pickedR={name:p.displayName,address:p.formattedAddress,lat:p.location.lat(),lng:p.location.lng(),place_id:p.id};renderRet()}catch(x){toast('Couldn’t load that place. Try again.')}};
+  const h=async e=>{try{const p=e.placePrediction?e.placePrediction.toPlace():e.place;await p.fetchFields({fields:['displayName','formattedAddress','location','id']});pickedR={name:knownName(p.id,p.displayName),address:p.formattedAddress,lat:p.location.lat(),lng:p.location.lng(),place_id:p.id};renderRet()}catch(x){toast('Couldn’t load that place. Try again.')}};
   el.addEventListener('gmp-select',h);el.addEventListener('gmp-placeselect',h);
   $('rsearch').innerHTML='';$('rsearch').appendChild(el);G.rac=el;
 }
@@ -1144,7 +1183,13 @@ function openInMaps(list){
 
 /* ---------- shop page ---------- */
 const likeEsc=s=>String(s).replace(/[\\%_]/g,m=>'\\'+m);
-function byShop(q,key,name){return key&&key!==String(name||'').trim().toLowerCase()?q.eq('place_id',key):q.ilike('shop_name',likeEsc(String(name||key).trim()))}
+const pgq=v=>'"'+String(v).replace(/[\\"]/g,m=>'\\'+m)+'"';
+function byShop(q,key,name){
+  const sh=myShops.find(x=>x.key===key);
+  if(sh?sh.place_id:(key&&key!==String(name||'').trim().toLowerCase()&&/^[A-Za-z0-9_-]{20,}$/.test(key)))return q.eq('place_id',(sh&&sh.place_id)||key);
+  // shop without a Google id: match its original name (the key) or its current name
+  return q.or('shop_name.ilike.'+pgq(likeEsc(key))+',shop_name.ilike.'+pgq(likeEsc(String(name||key).trim())));
+}
 document.addEventListener('click',e=>{
   const el=e.target.closest&&e.target.closest('[data-shopk]');if(!el)return;
   e.preventDefault();e.stopPropagation();openShop(el.dataset.shopk,el.dataset.shopn||'');
@@ -1155,13 +1200,14 @@ async function openShop(key,name){
   G.shopOpen={key,name};
   $('dlgbody').onclick=null;
   const rep=SET.app_mode==='rep';
-  $('dlgbody').innerHTML=`<div class="sset"><div class="shead"><b>${esc(name)}</b><button class="g s" id="sh-x">Close</button></div><div class="sbody">
+  $('dlgbody').innerHTML=`<div class="sset"><div class="shead"><b>${esc(name)}</b><span class="row"><button class="g s" id="sh-rn">✎ Rename</button><button class="g s" id="sh-x">Close</button></span></div><div class="sbody">
     <div class="slabel">Stock</div><div class="sgroup" style="padding:12px 14px" id="sh-stock"></div>
     ${rep?'':'<div class="slabel">Deliveries</div><div class="sgroup" style="padding:4px 14px" id="sh-del"><p class="mut">Loading…</p></div><div class="slabel">Returns</div><div class="sgroup" style="padding:4px 14px" id="sh-ret"><p class="mut">Loading…</p></div>'}
     <div class="slabel">Notes about this shop</div><div class="sgroup" style="padding:12px 14px"><div id="sh-notes"></div><textarea id="sh-nb" placeholder="Add a note about this shop" style="min-height:80px;margin-top:8px;background:var(--card)"></textarea><button class="g" id="sh-nadd" style="width:100%;margin-top:8px">Save note</button></div>
   </div></div>`;
   $('dlg').showModal();
   $('sh-x').onclick=()=>{$('dlg').close();G.shopOpen=null};
+  $('sh-rn').onclick=async()=>{const v=await askText('Rename shop',name,'The name everyone in your branch will see');if(v&&v.trim()&&v.trim()!==name){await renameShop(key,name,v.trim());openShop(key,v.trim())}else openShop(key,name)};
   const renderShopStock=()=>{
     const items=stock.filter(i=>i.shop_key===key),low=lowOf(key);
     $('sh-stock').innerHTML=(!items.length?'<span class="mut">No stock list for this shop.</span>':low.length?`<b class="need">Needs ${low.length}:</b> ${low.map(i=>esc(nf(i.target-i.have))+' × '+esc(i.item)).join(', ')}`:`<span class="mut">✓ ${items.length} item${items.length>1?'s':''}, all OK.</span>`)+
@@ -1257,7 +1303,7 @@ function renderRound(){
     `<p class="mut" style="margin:0 0 4px">${date.toLocaleDateString('en-NZ',{weekday:'long',day:'numeric',month:'long'})}</p>`+
     (list.map((s,i)=>{
       const key=s.shop_key,low=lowOf(key),n=stock.filter(x=>x.shop_key===key).length,fl=freqLabel(s),nd=!dueOn(s,date);
-      return `<div class="stop${rdEdit&&nd?' notdue':''}"><div class="row sp"><b>${i+1}. ${shopLink(key,s.shop_name)}</b>${rdEdit?`<span class="row"><button class="g s" data-rup="${s.id}">▲</button><button class="g s" data-rdn="${s.id}">▼</button><button class="g s" data-rrm="${s.id}">✕</button></span>`:''}</div>${fl||nd?`<div class="mut">${fl?'🔁 '+esc(fl):''}${rdEdit&&nd?' · not due this week':''}</div>`:''}${s.address?`<div class="mut">${esc(s.address)}</div>`:''}<div class="row" style="flex-wrap:wrap;margin-top:8px">${rdEdit?`<button class="g s" data-rfq="${s.id}">🔁 ${fl?'Change':'Weekly · change'}</button>`:`${low.length?`<button class="g s warn" data-stock="${esc(key)}">🔧 ${low.length} low on stock</button>`:`<button class="g s" data-stock="${esc(key)}">${n?'Stock OK':'No stock list'}</button>`}<a class="btn s" href="${navUrl(s)}" target="_blank" rel="noopener">🧭</a>`}</div></div>`;
+      return `<div class="stop${rdEdit&&nd?' notdue':''}"><div class="row sp"><b>${i+1}. ${shopLink(key,s.shop_name)}</b>${rdEdit?`<span class="row"><button class="g s" data-rup="${s.id}">▲</button><button class="g s" data-rdn="${s.id}">▼</button><button class="g s" data-rrm="${s.id}">✕</button></span>`:''}</div>${fl||nd?`<div class="mut">${fl?'🔁 '+esc(fl):''}${rdEdit&&nd?' · not due this week':''}</div>`:''}${s.address?`<div class="mut addr">${esc(s.address)}</div>`:''}<div class="row" style="flex-wrap:wrap;margin-top:8px">${rdEdit?`<button class="g s" data-rfq="${s.id}">🔁 ${fl?'Change':'Weekly · change'}</button>`:`${low.length?`<button class="g s warn" data-stock="${esc(key)}">🔧 ${low.length} low on stock</button>`:`<button class="g s" data-stock="${esc(key)}">${n?'Stock OK':'No stock list'}</button>`}<a class="btn s navbtn" href="${navUrl(s)}" target="_blank" rel="noopener">🧭</a>`}</div></div>`;
     }).join('')||`<p class="mut">${all.length?'Nothing due on this '+DAYL[rdDay]+'.':'No shops on '+DAYL[rdDay]+'s yet. Add them below.'}</p>`)+
     (!rdEdit&&skip.length?`<p class="mut" style="margin-top:8px">Not due this ${DAYL[rdDay]}: ${skip.map(x=>esc(x.shop_name)+' ('+esc(freqLabel(x).toLowerCase())+')').join(', ')}</p>`:'');
   const has=rdEdit?0:list.length;$('rdbest').classList.toggle('hide',has<2);$('rdmaps').classList.toggle('hide',!has);
@@ -1347,7 +1393,7 @@ function mountRound(){
   const h=async e=>{
     try{
       const p=e.placePrediction?e.placePrediction.toPlace():e.place;await p.fetchFields({fields:['displayName','formattedAddress','location','id']});
-      const x={name:p.displayName,address:p.formattedAddress,lat:p.location.lat(),lng:p.location.lng(),place_id:p.id};
+      const x={name:knownName(p.id,p.displayName),address:p.formattedAddress,lat:p.location.lat(),lng:p.location.lng(),place_id:p.id};
       const r=await addToRound(x);
       if(r.error)return toast(r.error.message);
       toast(r.dup?x.name+' is already on '+DAYL[rdDay]+'.':'Added '+x.name+' to '+DAYL[rdDay]+'.');
@@ -1409,6 +1455,8 @@ $('rdpaste').onclick=()=>{
 function applyMode(){
   const rep=SET.app_mode==='rep';
   const show={run:!rep,ret:!rep,round:rep,stock:true,map:!rep,log:!rep};
+  const hid=(SET.prefs&&SET.prefs.hidden)||[];
+  if(Object.keys(show).some(k=>show[k]&&!hid.includes(k)))hid.forEach(k=>{show[k]=false});
   document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('hide',!show[b.dataset.t]));
   if(tab!=='notes'&&tab!=='admin'&&!show[tab])setTab(rep?'round':'run');
 }
@@ -1539,6 +1587,50 @@ function setPassword(welcome){
     $('dlg').close();toast('Password saved.'+(welcome?' Use it with your email to sign in next time.':''),7000);
   };
 }
+
+/* ---------- custom shop names + shops not on Google ---------- */
+function knownName(placeId,fallback){const s=placeId&&myShops.find(x=>x.place_id===placeId);return s?s.name:fallback}
+async function renameShop(key,oldName,name){
+  const r=await sb.from('shops').update({name}).eq('key',key);
+  if(r.error)return toast(isNet(r.error)?'No signal. Try again.':r.error.message);
+  await Promise.all([
+    sb.from('stock_items').update({shop_name:name}).eq('shop_key',key),
+    sb.from('round_stops').update({shop_name:name}).eq('shop_key',key),
+  ]).catch(()=>{});
+  const sh=myShops.find(x=>x.key===key);
+  stops.filter(x=>!x.done&&(sh&&sh.place_id?x.place_id===sh.place_id:String(x.shop_name).toLowerCase()===String(oldName).toLowerCase())).forEach(x=>{x.shop_name=name;sb.from('plan_stops').update({shop_name:name}).eq('id',x.id).then(()=>{})});
+  stock.forEach(i=>{if(i.shop_key===key)i.shop_name=name});round.forEach(i=>{if(i.shop_key===key)i.shop_name=name});
+  if(stSel&&stSel.key===key)stSel.name=name;
+  await loadShops();renderStops();renderStock();renderStockShops();renderRound();
+  toast('Renamed to '+name+' for everyone in your branch.');
+}
+$('shopnew').onclick=()=>{
+  let loc=null;
+  $('dlgbody').onclick=null;
+  $('dlgbody').innerHTML=`<b style="font-size:18px">New shop</b><p class="mut" style="margin:4px 0 12px">For a workshop that isn’t on Google Maps, or shows under the wrong name.</p>
+    <label class="mut">Name</label><input id="ns-n" placeholder="e.g. Dave’s Garage (behind the tyre shop)">
+    <label class="mut">Where is it?</label><div class="row" style="margin-bottom:8px"><button class="g s" id="ns-here">📍 I’m there now</button></div>
+    <div id="ns-search" style="margin-bottom:8px">${G.places?'':'<span class="mut">Address search needs the Google key.</span>'}</div>
+    <p class="mut" id="ns-loc">No location yet. It still works without one, just no map pin.</p>
+    <div class="row"><button id="ns-ok" style="flex:1">Save shop</button><button class="g" id="ns-x">Cancel</button></div>`;
+  $('dlg').showModal();
+  const show=()=>{$('ns-loc').textContent=loc?'📍 '+(loc.address||(loc.lat.toFixed(5)+', '+loc.lng.toFixed(5))):'No location yet.'};
+  $('ns-x').onclick=()=>$('dlg').close();
+  $('ns-here').onclick=async()=>{toast('Finding where you are…');try{const h=await getHere();loc={lat:h.lat,lng:h.lng,address:null};show()}catch(e){toast('Couldn’t get your location. Check location is allowed for this site.')}};
+  if(G.places){
+    const el=new G.places.PlaceAutocompleteElement({includedRegionCodes:['nz'],locationBias:{center:{lat:-39.06,lng:174.08},radius:50000}});
+    const h=async e=>{try{const p=e.placePrediction?e.placePrediction.toPlace():e.place;await p.fetchFields({fields:['formattedAddress','location']});loc={lat:p.location.lat(),lng:p.location.lng(),address:p.formattedAddress};show()}catch(x){toast('Couldn’t load that address.')}};
+    el.addEventListener('gmp-select',h);el.addEventListener('gmp-placeselect',h);$('ns-search').appendChild(el);
+  }
+  $('ns-ok').onclick=async()=>{
+    const name=$('ns-n').value.trim();if(!name)return toast('Give the shop a name.');
+    const key=name.toLowerCase();
+    if(myShops.some(x=>x.key===key||x.name.toLowerCase()===key))return toast('There’s already a shop with that name.');
+    const r=await sb.from('shops').insert({name,key,place_id:null,address:loc&&loc.address||null,lat:loc?loc.lat:null,lng:loc?loc.lng:null});
+    if(r.error)return toast(isNet(r.error)?'No signal. Try again.':r.error.message);
+    $('dlg').close();await loadShops();renderRoundChips();renderStockShops();toast('Saved '+name+'. It’s in Quick add for your branch.');
+  };
+};
 
 /* ---------- tabs ---------- */
 function setTab(t){

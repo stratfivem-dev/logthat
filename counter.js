@@ -1,15 +1,33 @@
+// logthat counter page: live boards, map, PSI lookup, stats, stock & shops, send deliveries.
 const sb = supabase.createClient('https://yznhzcqqtufxkdkxxqmv.supabase.co', 'sb_publishable__PLrzW0x4Gqd8fq1gFwPIw_fgK-CWbY');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fdate = (t) => new Date(t).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short' });
 const dstr = (d) => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
 const pf = (a) => (a && a.length ? a.map((n) => 'PSI-' + n).join(', ') : 'No PSI');
-const gKey = () => localStorage.getItem('gmkey');
-let STOPS = [], ME = null, members = [], picked = null, G = {}, myShops = [], day = dstr(Date.now()), timer = null;
-
+const isNet = (e) => !navigator.onLine || /fetch|network|load failed|timeout|offline/i.test(String((e && e.message) || e));
+const kmf = (n) => (Math.round(n * 10) / 10).toLocaleString('en-NZ', { maximumFractionDigits: 1 });
+const COLORS = ['#3d6ea6', '#c0562b', '#2f8a5a', '#8a4fb3', '#b38a1f', '#1f8a8a', '#b33b6a', '#5a6b7a'];
 function toast(t, ms = 4500) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (e.style.display = 'none'), ms); }
-const nums = (sel) => [...document.querySelectorAll(sel)].map((i) => parseFloat(i.value)).filter((n) => !isNaN(n));
-function addField(c, cls) { const i = document.createElement('input'); i.className = cls; i.placeholder = 'PSI'; i.inputMode = 'decimal'; c.appendChild(i); return i; }
+
+// Several PSI in one box, same as the driver app: 333211.333212, and .12 borrows the start of the one before
+function parsePsi(str) {
+  const out = []; let prev = '';
+  String(str || '').replace(/psi/gi, ' ').split(/[^0-9]+/).filter(Boolean).forEach((t) => {
+    let v = t; if (t.length <= 3 && prev.length > t.length + 1) v = prev.slice(0, prev.length - t.length) + t;
+    const n = Number(v); if (!out.includes(n)) out.push(n); if (v.length > 3) prev = v;
+  });
+  return out;
+}
+const chipHtml = (v) => parsePsi(v).map((n, k) => `<span class="chip">PSI-${n}<button type="button" data-chipx="${k}" aria-label="Remove PSI-${n}">✕</button></span>`).join('');
+
+let ME = null, ALLM = [], MYT = [], TEAM = null, members = [], drivers = [], STOPS = [], DAYD = [], DAYP = [], KM = {};
+let shops = [], stock = [], picked = null, G = {}, day = dstr(Date.now()), view = 'live', timer = null, map = null, mk = [], iw = null, selShop = null;
+const color = (uid) => (drivers.find((d) => d.user_id === uid) || {}).color || '#888';
+const nameOf = (uid) => { const m = members.find((x) => x.user_id === uid); return m ? (m.display_name || 'Driver') + (uid === ME.id && m.role !== 'driver' && !/^me$/i.test(m.display_name || '') ? ' (you)' : '') : 'Driver'; };
+const ids = () => drivers.map((d) => d.user_id);
+const shopKey = (x) => x.place_id || String(x.shop_name || x.name || '').trim().toLowerCase();
 
 /* ---------- sign in ---------- */
 (async () => { const { data } = await sb.auth.getSession(); data.session ? start() : $('login').classList.remove('hide'); })();
@@ -19,23 +37,27 @@ $('loginBtn').onclick = async () => {
 };
 const signOut = async () => { await sb.auth.signOut(); location.reload(); };
 $('out').onclick = signOut; $('out2').onclick = signOut;
-$('print').onclick = () => window.print();
+$('print').onclick = () => { $('printtitle').textContent = 'Deliveries · ' + ($('teamname').textContent || '') + ' · ' + fdate(day + 'T12:00:00'); window.print(); };
 
 async function start() {
   const { data: u } = await sb.auth.getUser(); ME = u.user;
   const m = await sb.from('members').select('*');
   if (m.error) return toast(m.error.message);
-  const mine = (m.data || []).find((x) => x.user_id === ME.id && x.role === 'counter');
-  if (!mine) { $('noaccess').classList.remove('hide'); return; }
-  members = (m.data || []).filter((x) => x.team_id === mine.team_id);
+  ALLM = m.data || [];
+  MYT = ALLM.filter((x) => x.user_id === ME.id && (x.role === 'counter' || x.role === 'manager')).map((x) => x.team_id);
+  if (!MYT.length) { $('noaccess').classList.remove('hide'); return; }
+  const t = await sb.from('teams').select('id,name').in('id', MYT);
+  const teams = t.data || MYT.map((id) => ({ id, name: 'Branch' }));
+  const last = localStorage.getItem('cteam');
+  TEAM = teams.some((x) => x.id === last) ? last : teams[0].id;
+  $('team').innerHTML = teams.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  $('team').value = TEAM; $('team').classList.toggle('hide', teams.length < 2);
+  $('teamname').textContent = teams.length < 2 ? teams[0].name : '';
+  $('team').onchange = () => { TEAM = $('team').value; localStorage.setItem('cteam', TEAM); $('teamname').textContent = ''; loadTeam(); };
   $('app').classList.remove('hide');
-  const pickable = members.filter((x) => x.role === 'driver' || x.user_id === ME.id);
-  $('driver').innerHTML = pickable.map((x) => `<option value="${x.user_id}">${esc(x.display_name || 'Driver')}${x.user_id === ME.id ? ' (me, for testing)' : ''}</option>`).join('');
-  const last = localStorage.getItem('cdriver'); if (last && pickable.some((x) => x.user_id === last)) $('driver').value = last;
-  $('day').value = day; $('day').onchange = () => { day = $('day').value; loadBoard(); };
-  await Promise.all([loadShops(), loadBoard()]);
-  setupMaps();
-  const again = () => { clearTimeout(timer); timer = setTimeout(loadBoard, 500); };
+  $('day').value = day; $('day').onchange = () => { day = $('day').value || dstr(Date.now()); loadBoard(); };
+  await loadTeam();
+  const again = () => { clearTimeout(timer); timer = setTimeout(() => { loadBoard(); if (view === 'stats') loadStats(); }, 600); };
   sb.channel('board')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'plan_stops' }, again)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'deliveries' }, again)
@@ -43,88 +65,159 @@ async function start() {
     .subscribe();
   setInterval(loadBoard, 30000);
 }
+async function loadTeam() {
+  members = ALLM.filter((x) => x.team_id === TEAM);
+  const list = members.filter((x) => x.role === 'driver');
+  if (!list.some((x) => x.user_id === ME.id)) { const me = members.find((x) => x.user_id === ME.id); if (me) list.push(me); }
+  drivers = list.map((x, i) => ({ ...x, color: COLORS[i % COLORS.length] }));
+  $('driver').innerHTML = drivers.map((x) => `<option value="${x.user_id}">${esc(nameOf(x.user_id))}${x.role !== 'driver' ? ' (for testing)' : ''}</option>`).join('');
+  const last = localStorage.getItem('cdriver'); if (last && drivers.some((x) => x.user_id === last)) $('driver').value = last;
+  await loadKey();
+  await Promise.all([loadShops(), loadStock(), loadBoard()]);
+  if (!G.started) { G.started = true; setupMaps(); }
+  if (view === 'stats') loadStats(); if (view === 'shops') renderShopList();
+}
+async function loadKey() {
+  try {
+    const r = await sb.from('team_settings').select('google_key').eq('team_id', TEAM).maybeSingle();
+    if (r.data && r.data.google_key) localStorage.setItem('gmkey_team', r.data.google_key); else localStorage.removeItem('gmkey_team');
+  } catch (e) {}
+}
+const gKey = () => localStorage.getItem('gmkey_team') || localStorage.getItem('gmkey');
 
-/* ---------- live board ---------- */
+/* ---------- views ---------- */
+document.querySelector('.ctabs').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return; view = b.dataset.v;
+  document.querySelectorAll('.ctabs button').forEach((x) => x.classList.toggle('on', x === b));
+  ['live', 'stats', 'shops'].forEach((v) => $('v-' + v).classList.toggle('hide', v !== view));
+  if (view === 'stats') loadStats(); if (view === 'shops') { loadStock().then(renderShopList); }
+  if (view === 'live') renderMap();
+};
+
+/* ---------- live boards ---------- */
 async function loadBoard() {
-  const ids = members.filter((x) => x.role === 'driver' || x.user_id === ME.id).map((x) => x.user_id);
+  if (!drivers.length) { $('boards').innerHTML = '<div class="card"><p class="mut">No drivers in this branch yet. An admin can add them on the Admin page.</p></div>'; return; }
   const a = new Date(day + 'T00:00:00'), b = new Date(a.getTime() + 864e5);
-  const [s, d, p] = await Promise.all([
-    sb.from('plan_stops').select('*').in('user_id', ids).eq('done', false).order('sort_order').order('created_at'),
-    sb.from('deliveries').select('*').in('user_id', ids).gte('delivered_at', a.toISOString()).lt('delivered_at', b.toISOString()).order('delivered_at'),
-    sb.from('pickups').select('*').in('user_id', ids).gte('picked_at', a.toISOString()).lt('picked_at', b.toISOString()).order('picked_at'),
+  const [s, d, p, k] = await Promise.all([
+    sb.from('plan_stops').select('*').in('user_id', ids()).eq('done', false).order('sort_order').order('created_at'),
+    sb.from('deliveries').select('*').in('user_id', ids()).gte('delivered_at', a.toISOString()).lt('delivered_at', b.toISOString()).order('delivered_at'),
+    sb.from('pickups').select('*').in('user_id', ids()).gte('picked_at', a.toISOString()).lt('picked_at', b.toISOString()).order('picked_at'),
+    sb.from('run_km').select('user_id,km,est').in('user_id', ids()).eq('day', day),
   ]);
-  const err = s.error || d.error || p.error; if (err) return toast(err.message);
-  STOPS = s.data || [];
+  const err = s.error || d.error || p.error; if (err) return toast(isNet(err) ? 'No signal. Showing the last update.' : err.message);
+  STOPS = s.data || []; DAYD = d.data || []; DAYP = p.data || [];
+  KM = Object.fromEntries((k.data || []).map((x) => [x.user_id, x]));
   const isToday = day === dstr(Date.now());
-  $('boards').innerHTML = ids.map((id) => {
-    const m = members.find((x) => x.user_id === id);
-    const ps = isToday ? (s.data || []).filter((x) => x.user_id === id) : [];
-    const ds = (d.data || []).filter((x) => x.user_id === id), pk = (p.data || []).filter((x) => x.user_id === id);
+  $('boards').innerHTML = drivers.map((dr) => {
+    const id = dr.user_id;
+    const ps = isToday ? STOPS.filter((x) => x.user_id === id) : [];
+    const ds = DAYD.filter((x) => x.user_id === id), pk = DAYP.filter((x) => x.user_id === id);
+    const ok = ds.filter((x) => x.status !== 'failed').length, bad = ds.length - ok;
     const total = ps.length + ds.length, pct = total ? Math.round((ds.length / total) * 100) : 0;
-    return `<div class="card"><div class="row sp"><b style="font-size:17px">${esc(m.display_name || 'Driver')}</b><span class="mut">${ds.length} of ${total} done</span></div><div class="bar"><i style="width:${pct}%"></i></div>`
-      + (ps.length ? `<div class="sec">Still to deliver</div>` + ps.map((x) => `<div class="ln"><span>${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi))}${x.note ? ' · ' + esc(x.note) : ''}</span></span><span class="row"><button class="g s" data-ed="${x.id}">Edit</button><button class="g s" data-rm="${x.id}">Remove</button></span></div>`).join('') : '')
-      + (ds.length ? `<div class="sec">Done</div>` + ds.map((l) => `<div class="ln"><span>${fmt(l.delivered_at)} · ${esc(l.shop_name)}<br>${l.status === 'failed' ? `<span class="bad">Not delivered · ${esc(l.reason || '')}</span>` : `<span class="mut">${esc(pf(l.psi))}${l.note ? ' · ' + esc(l.note) : ''}</span>`}</span></div>`).join('') : '')
-      + (pk.length ? `<div class="sec">Returns</div>` + pk.map((x) => `<div class="ln"><span>↩ ${fmt(x.picked_at)} · ${esc(x.shop_name)}${x.note ? '<br><span class="mut">' + esc(x.note) + '</span>' : ''}</span></div>`).join('') : '')
-      + (!ps.length && !ds.length && !pk.length ? '<p class="mut">Nothing yet.</p>' : '') + '</div>';
-  }).join('') || '<p class="mut">No drivers in this team yet.</p>';
+    const lastT = ds.length ? fmt(ds[ds.length - 1].delivered_at) : null;
+    const km = KM[id];
+    return `<div class="card" style="--dc:${dr.color}"><div class="row sp"><b style="font-size:17px"><span class="dot"></span>${esc(nameOf(id))}</b><span class="mut">${ds.length} of ${total} done</span></div><div class="bar"><i style="width:${pct}%"></i></div>`
+      + `<div class="kv"><span>✓ <b>${ok}</b></span>${bad ? `<span>✗ <b>${bad}</b></span>` : ''}<span>↩ <b>${pk.length}</b></span>${km ? `<span>🚗 <b>${kmf(km.km)}</b> km${km.est ? ' ≈' : ''}</span>` : ''}${lastT ? `<span>Last drop <b>${lastT}</b></span>` : ''}</div>`
+      + (ps.length ? `<div class="sec">Still to deliver · ${ps.length}</div>` + ps.map((x, i) => `<div class="ln"><span>${i + 1}. ${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi))}${x.note ? ' · ' + esc(x.note) : ''}${x.assigned_by ? ' · from counter' : ''}</span></span><span class="row noprint"><button class="g s" data-ed="${x.id}">Edit</button><button class="g s" data-rm="${x.id}">Remove</button></span></div>`).join('') : '')
+      + (ds.length ? `<div class="sec">Done</div>` + [...ds].reverse().map((l) => `<div class="ln"><span>${fmt(l.delivered_at)} · ${esc(l.shop_name)}<br>${l.status === 'failed' ? `<span class="bad">Not delivered · ${esc(l.reason || '')}</span>` : `<span class="mut">${esc(pf(l.psi))}${l.note ? ' · ' + esc(l.note) : ''}</span>`}</span></div>`).join('') : '')
+      + (pk.length ? `<div class="sec">Returns</div>` + pk.map((x) => `<div class="ln"><span>↩ ${fmt(x.picked_at)} · ${esc(x.shop_name)}${x.note ? '<br><span class="mut">' + esc(x.note) + '</span>' : ''}</span>${x.photo_path ? `<button class="g s noprint" data-ph="${x.id}">📎 Photo</button>` : ''}</div>`).join('') : '')
+      + (!ps.length && !ds.length && !pk.length ? `<p class="mut">${isToday ? 'Nothing yet today.' : 'Nothing on this day.'}</p>` : '') + '</div>';
+  }).join('');
+  renderMap();
 }
 $('boards').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.ed) return editStop(b.dataset.ed);
+  if (b.dataset.ph) return showPhoto(DAYP.find((x) => x.id === b.dataset.ph));
   if (!b.dataset.rm) return;
   if (!confirm('Remove this delivery from the driver’s list?')) return;
   const r = await sb.from('plan_stops').delete().eq('id', b.dataset.rm);
   if (r.error) toast(r.error.message); else loadBoard();
 };
+async function showPhoto(x) {
+  if (!x || !x.photo_path) return;
+  const r = await sb.storage.from('invoices').createSignedUrl(x.photo_path, 3600);
+  if (!r.data || !r.data.signedUrl) return toast('Couldn’t open that photo. It may have been deleted, or the latest SQL hasn’t been run.', 8000);
+  $('dlgbody').innerHTML = `<b>↩ ${esc(x.shop_name)}</b><div class="mut" style="margin:2px 0 10px">${fdate(x.picked_at)} ${fmt(x.picked_at)} · ${esc(nameOf(x.user_id))}${x.note ? ' · ' + esc(x.note) : ''}</div><img src="${r.data.signedUrl}" alt="Return photo" style="max-width:100%;border-radius:10px"><button class="g" id="ph-x" style="width:100%;margin-top:10px">Close</button>`;
+  $('dlg').showModal(); $('ph-x').onclick = () => $('dlg').close();
+}
+
+/* ---------- map ---------- */
+function setupMaps() {
+  const key = gKey();
+  if (!key) { $('keybox').classList.remove('hide'); $('mapnote').textContent = 'Needs a Google key'; return; }
+  window.gm_authFailure = () => toast('Google rejected the key. Check it and the enabled APIs.');
+  new Promise((res, rej) => { window.__gm = res; const s = document.createElement('script'); s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) + '&loading=async&region=NZ&language=en-NZ&callback=__gm'; s.onerror = rej; document.head.appendChild(s); })
+    .then(async () => {
+      G.maps = await google.maps.importLibrary('maps'); G.places = await google.maps.importLibrary('places'); G.marker = await google.maps.importLibrary('marker');
+      mountSearch(); $('cmechon').onchange = mountSearch; renderMap();
+    })
+    .catch(() => toast('Google Maps is unavailable. You can still type a shop name.'));
+}
+$('keysave').onclick = () => { const k = $('keyin').value.trim(); if (!k) return; localStorage.setItem('gmkey', k); location.reload(); };
+function renderMap() {
+  $('legend').innerHTML = drivers.map((d) => `<span class="mut" style="--dc:${d.color}"><span class="dot"></span>${esc(nameOf(d.user_id))}</span>`).join('') + (drivers.length ? '<span class="mut">· solid = delivered, pale = still to go</span>' : '');
+  if (!G.maps || view !== 'live') return;
+  if (!map) map = new G.maps.Map($('cmap'), { center: { lat: -39.0556, lng: 174.0752 }, zoom: 12, mapId: 'DEMO_MAP_ID', streetViewControl: false, mapTypeControl: false });
+  mk.forEach((m) => (m.map = null)); mk = []; iw = iw || new google.maps.InfoWindow();
+  const bounds = new google.maps.LatLngBounds(); let n = 0;
+  const pin = (c, done) => new G.marker.PinElement({ background: done ? c : '#ffffff', borderColor: c, glyphColor: done ? '#ffffff' : c, scale: done ? 1 : 0.85 });
+  const add = (x, done, html) => {
+    if (x.lat == null || x.lng == null) return;
+    const pos = { lat: Number(x.lat), lng: Number(x.lng) };
+    const m = new G.marker.AdvancedMarkerElement({ map, position: pos, title: x.shop_name, content: pin(color(x.user_id), done).element });
+    m.addListener('click', () => { iw.setContent(`<div class="iw">${html}</div>`); iw.open({ map, anchor: m }); });
+    mk.push(m); bounds.extend(pos); n++;
+  };
+  DAYD.forEach((l) => add(l, true, `<b>${esc(l.shop_name)}</b><br>${esc(nameOf(l.user_id))} · ${fmt(l.delivered_at)}<br>${l.status === 'failed' ? 'Not delivered · ' + esc(l.reason || '') : esc(pf(l.psi))}`));
+  if (day === dstr(Date.now())) STOPS.forEach((x) => add(x, false, `<b>${esc(x.shop_name)}</b><br>${esc(nameOf(x.user_id))} · still to deliver<br>${esc(pf(x.psi))}`));
+  if (n > 1) map.fitBounds(bounds, 50); else if (n) { map.setCenter(bounds.getCenter()); map.setZoom(15); }
+  $('mapnote').textContent = n ? n + ' pin' + (n > 1 ? 's' : '') : 'No pins yet';
+}
 
 /* ---------- send a delivery ---------- */
-async function loadShops() { const r = await sb.from('shops').select('*').order('name'); if (!r.error) { myShops = r.data || []; renderChips(); } }
+async function loadShops() {
+  const r = await sb.from('shops').select('*').order('name'); if (r.error) return;
+  const seen = new Map(); (r.data || []).forEach((x) => { if (!seen.has(x.key)) seen.set(x.key, x); });
+  shops = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name)); renderChips();
+}
 function renderChips() {
   const q = ($('cfilter').value || '').trim().toLowerCase();
-  const list = myShops.filter((s) => !q || s.name.toLowerCase().includes(q));
-  $('cchips').innerHTML = list.map((s) => `<button class="g s" data-sh="${s.id}">${esc(s.name)}</button>`).join('') || '<span class="mut">Shops you send to are saved here.</span>';
+  const list = shops.filter((s) => !q || s.name.toLowerCase().includes(q));
+  $('cchips').innerHTML = list.map((s) => `<button class="g s" data-sh="${s.id}">${esc(s.name)}</button>`).join('') || '<span class="mut">The branch’s saved shops show here.</span>';
   $('csel').innerHTML = picked ? `📍 <b>${esc(picked.name)}</b> <button class="g s" id="cclr">✕</button>` : '';
   if ($('cclr')) $('cclr').onclick = () => { picked = null; renderChips(); };
 }
 $('cfilter').oninput = renderChips;
-$('cchips').onclick = (e) => { const b = e.target.closest('button'); if (!b || !b.dataset.sh) return; const s = myShops.find((x) => x.id === b.dataset.sh); if (s) { picked = { name: s.name, address: s.address, lat: s.lat, lng: s.lng, place_id: s.place_id }; renderChips(); } };
-$('cmore').onclick = () => addField($('cpsis'), 'cpsi').focus();
+$('cchips').onclick = (e) => { const b = e.target.closest('button'); if (!b || !b.dataset.sh) return; const s = shops.find((x) => x.id === b.dataset.sh); if (s) { picked = { name: s.name, address: s.address, lat: s.lat, lng: s.lng, place_id: s.place_id }; renderChips(); } };
+$('cpsi').oninput = () => { $('cpsichips').innerHTML = chipHtml($('cpsi').value); };
+$('cpsichips').onclick = (e) => { const b = e.target.closest('[data-chipx]'); if (!b) return; const a = parsePsi($('cpsi').value); a.splice(Number(b.dataset.chipx), 1); $('cpsi').value = a.join('.'); $('cpsichips').innerHTML = chipHtml($('cpsi').value); };
 async function saveShop(x) {
   const key = x.place_id || String(x.name).trim().toLowerCase();
-  if (myShops.some((s) => s.key === key)) return;
+  if (shops.some((s) => s.key === key)) return;
   const r = await sb.from('shops').upsert({ name: x.name, key, place_id: x.place_id || null, address: x.address || null, lat: x.lat ?? null, lng: x.lng ?? null }, { onConflict: 'user_id,key', ignoreDuplicates: true });
   if (!r.error) loadShops();
 }
 $('send').onclick = async () => {
   const name = ((picked && picked.name) || (G.ac ? G.ac.value : ($('plain') || {}).value) || '').trim();
   if (!name) return toast('Pick or search for a shop.');
-  const driver = $('driver').value; localStorage.setItem('cdriver', driver);
-  const dup = await dupCheck(nums('.cpsi')); if (dup && !confirm(dup + ' Send it anyway?')) return;
+  const driver = $('driver').value; if (!driver) return toast('No driver to send to.'); localStorage.setItem('cdriver', driver);
+  const psi = parsePsi($('cpsi').value);
+  const dup = await dupCheck(psi); if (dup && !confirm(dup + ' Send it anyway?')) return;
   const mx = await sb.from('plan_stops').select('sort_order').eq('user_id', driver).order('sort_order', { ascending: false }).limit(1);
   const next = mx.data && mx.data[0] ? mx.data[0].sort_order + 1 : 0;
-  const row = { user_id: driver, assigned_by: ME.id, shop_name: name, psi: nums('.cpsi'), note: $('cnote').value.trim() || null, sort_order: next };
+  const row = { user_id: driver, assigned_by: ME.id, shop_name: name, psi, note: $('cnote').value.trim() || null, sort_order: next };
   if (picked) Object.assign(row, { place_id: picked.place_id, address: picked.address, lat: picked.lat, lng: picked.lng });
   $('send').disabled = true;
   const r = await sb.from('plan_stops').insert(row);
   $('send').disabled = false;
-  if (r.error) return toast(r.error.message);
+  if (r.error) return toast(isNet(r.error) ? 'No signal. Try again.' : r.error.message);
   saveShop({ name, place_id: row.place_id, address: row.address, lat: row.lat, lng: row.lng });
-  toast('Sent to ' + $('driver').selectedOptions[0].textContent.replace(' (me, for testing)', '') + ': ' + name);
-  picked = null; $('cnote').value = ''; $('cpsis').innerHTML = '<input class="cpsi" placeholder="PSI" inputmode="decimal">';
+  toast('Sent to ' + nameOf(driver) + ': ' + name);
+  picked = null; $('cnote').value = ''; $('cpsi').value = ''; $('cpsichips').innerHTML = '';
   if (G.ac) G.ac.value = ''; else $('plain').value = '';
   renderChips(); loadBoard();
 };
-
-/* ---------- Google search ---------- */
-function setupMaps() {
-  const key = gKey();
-  if (!key) { $('keybox').classList.remove('hide'); return; }
-  window.gm_authFailure = () => toast('Google rejected the key. Check it and the enabled APIs.');
-  new Promise((res, rej) => { window.__gm = res; const s = document.createElement('script'); s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) + '&loading=async&region=NZ&language=en-NZ&callback=__gm'; s.onerror = rej; document.head.appendChild(s); })
-    .then(async () => { G.places = await google.maps.importLibrary('places'); mountSearch(); $('cmechon').onchange = mountSearch; })
-    .catch(() => toast('Google search is unavailable. You can still type a shop name.'));
-}
-$('keysave').onclick = () => { const k = $('keyin').value.trim(); if (!k) return; localStorage.setItem('gmkey', k); location.reload(); };
 function mountSearch() {
   const o = { includedRegionCodes: ['nz'], locationBias: { center: { lat: -39.35, lng: 174.2 }, radius: 50000 } };
   if ($('cmechon').checked) o.includedPrimaryTypes = ['car_repair', 'car_dealer', 'car_wash', 'gas_station'];
@@ -133,35 +226,32 @@ function mountSearch() {
     try {
       const p = e.placePrediction ? e.placePrediction.toPlace() : e.place;
       await p.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'id'] });
-      picked = { name: p.displayName, address: p.formattedAddress, lat: p.location.lat(), lng: p.location.lng(), place_id: p.id }; renderChips();
+      const saved = shops.find((s) => s.place_id === p.id);
+      picked = { name: saved ? saved.name : p.displayName, address: p.formattedAddress, lat: p.location.lat(), lng: p.location.lng(), place_id: p.id }; renderChips();
     } catch (x) { toast('Couldn’t load that place. Try again.'); }
   };
   el.addEventListener('gmp-select', h); el.addEventListener('gmp-placeselect', h);
   $('csearch').innerHTML = ''; $('csearch').appendChild(el); G.ac = el; picked = null; renderChips(); $('cmech').classList.remove('hide');
 }
-
-/* ---------- edit a delivery that was already sent ---------- */
 function editStop(id) {
   const st = STOPS.find((x) => x.id === id); if (!st) return;
-  $('dlgbody').innerHTML = `<b style="font-size:18px">Edit delivery</b><div class="mut" style="margin:2px 0 12px">${esc(st.shop_name)} · ${esc(nameOf(st.user_id))}</div><div class="mut">PSI numbers, separated by commas</div><input id="ed-psi" value="${esc((st.psi || []).join(', '))}" inputmode="decimal"><div class="mut">Note for the driver</div><input id="ed-note" value="${esc(st.note || '')}"><div class="row"><button id="ed-ok" style="flex:1">Save</button><button class="g" id="ed-x">Cancel</button></div>`;
+  $('dlgbody').innerHTML = `<b style="font-size:18px">Edit delivery</b><div class="mut" style="margin:2px 0 12px">${esc(st.shop_name)} · ${esc(nameOf(st.user_id))}</div><div class="mut">PSI numbers (dots or commas between)</div><input id="ed-psi" value="${esc((st.psi || []).join('.'))}" inputmode="decimal"><div class="mut">Note for the driver</div><input id="ed-note" value="${esc(st.note || '')}"><div class="mut">Driver</div><select id="ed-dr">${drivers.map((d) => `<option value="${d.user_id}" ${d.user_id === st.user_id ? 'selected' : ''}>${esc(nameOf(d.user_id))}</option>`).join('')}</select><div class="row"><button id="ed-ok" style="flex:1">Save</button><button class="g" id="ed-x">Cancel</button></div>`;
   $('dlg').showModal();
   $('ed-x').onclick = () => $('dlg').close();
   $('ed-ok').onclick = async () => {
-    const psi = $('ed-psi').value.split(/[,\s]+/).map(parseFloat).filter((n) => !isNaN(n));
-    const r = await sb.from('plan_stops').update({ psi, note: $('ed-note').value.trim() || null }).eq('id', id);
+    const upd = { psi: parsePsi($('ed-psi').value), note: $('ed-note').value.trim() || null };
+    if ($('ed-dr').value !== st.user_id) upd.user_id = $('ed-dr').value;
+    const r = await sb.from('plan_stops').update(upd).eq('id', id);
     if (r.error) return toast(r.error.message);
-    $('dlg').close(); toast('Saved. The driver’s list will update.'); loadBoard();
+    $('dlg').close(); toast(upd.user_id ? 'Moved to ' + nameOf(upd.user_id) + '.' : 'Saved. The driver’s list will update.'); loadBoard();
   };
 }
-function nameOf(id) { return (members.find((x) => x.user_id === id) || {}).display_name || 'Driver'; }
-
-/* ---------- duplicate warning ---------- */
 async function dupCheck(psi) {
   if (!psi.length) return null;
-  const a = new Date(); a.setHours(0, 0, 0, 0); const ids = members.filter((x) => x.role === 'driver' || x.user_id === ME.id).map((x) => x.user_id);
+  const a = new Date(); a.setHours(0, 0, 0, 0);
   const [d, s] = await Promise.all([
-    sb.from('deliveries').select('shop_name,psi,delivered_at,user_id').in('user_id', ids).gte('delivered_at', a.toISOString()).neq('status', 'failed'),
-    sb.from('plan_stops').select('shop_name,psi,user_id').in('user_id', ids).eq('done', false),
+    sb.from('deliveries').select('shop_name,psi,delivered_at,user_id').in('user_id', ids()).gte('delivered_at', a.toISOString()).neq('status', 'failed'),
+    sb.from('plan_stops').select('shop_name,psi,user_id').in('user_id', ids()).eq('done', false),
   ]);
   const has = (r) => (r.psi || []).some((n) => psi.includes(Number(n)));
   const pend = (s.data || []).find(has), done = (d.data || []).find(has);
@@ -169,3 +259,115 @@ async function dupCheck(psi) {
   if (done) return `PSI-${psi.find((n) => (done.psi || []).map(Number).includes(n))} was already delivered today to ${done.shop_name}.`;
   return null;
 }
+
+/* ---------- PSI lookup ---------- */
+async function lookup() {
+  const list = parsePsi($('psiq').value); if (!list.length) return toast('Type a PSI number.');
+  $('psigo').disabled = true;
+  const res = [];
+  for (const n of list.slice(0, 10)) {
+    const [d, s] = await Promise.all([
+      sb.from('deliveries').select('*').in('user_id', ids()).contains('psi', [n]).order('delivered_at', { ascending: false }).limit(10),
+      sb.from('plan_stops').select('*').in('user_id', ids()).contains('psi', [n]).eq('done', false),
+    ]);
+    if (d.error) { $('psigo').disabled = false; return toast(isNet(d.error) ? 'No signal.' : d.error.message); }
+    const rows = [
+      ...(s.data || []).map((x) => `<div class="ln"><span>⏳ <b>On ${esc(nameOf(x.user_id))}’s list</b> for ${esc(x.shop_name)}<br><span class="mut">Not delivered yet${x.note ? ' · ' + esc(x.note) : ''}</span></span></div>`),
+      ...(d.data || []).map((x) => `<div class="ln"><span>${x.status === 'failed' ? '⚠️ <b>Not delivered</b>' : '✓ <b>Delivered</b>'} to ${esc(x.shop_name)}<br><span class="mut">${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))}${x.status === 'failed' ? ' · ' + esc(x.reason || '') : ''}${x.note ? ' · ' + esc(x.note) : ''}</span></span></div>`),
+    ];
+    res.push(`<div class="sec">PSI-${n}</div>` + (rows.join('') || '<p class="mut">Not found. It hasn’t been logged in the app by anyone in this branch.</p>'));
+  }
+  $('psigo').disabled = false;
+  $('dlgbody').innerHTML = `<b style="font-size:18px">PSI lookup</b>${res.join('')}<button class="g" id="lk-x" style="width:100%;margin-top:12px">Close</button>`;
+  $('dlg').showModal(); $('lk-x').onclick = () => $('dlg').close();
+}
+$('psigo').onclick = lookup; $('psiq').onkeydown = (e) => { if (e.key === 'Enter') lookup(); };
+
+/* ---------- stats ---------- */
+let STATS = null;
+async function loadStats() {
+  if (!drivers.length) { $('statstable').innerHTML = '<p class="mut">No drivers yet.</p>'; return; }
+  const now = new Date(), t0 = new Date(now); t0.setHours(0, 0, 0, 0);
+  const w0 = new Date(t0); w0.setDate(t0.getDate() - ((t0.getDay() + 6) % 7));
+  const m0 = new Date(t0); m0.setDate(1);
+  const from = w0 < m0 ? w0 : m0;
+  $('statsnote').textContent = 'Loading…';
+  const [d, p, k] = await Promise.all([
+    sb.from('deliveries').select('user_id,delivered_at,status,reason,shop_name,place_id,psi,address,note').in('user_id', ids()).gte('delivered_at', from.toISOString()).order('delivered_at').limit(10000),
+    sb.from('pickups').select('user_id,picked_at').in('user_id', ids()).gte('picked_at', from.toISOString()).limit(10000),
+    sb.from('run_km').select('user_id,day,km').in('user_id', ids()).gte('day', dstr(from)),
+  ]);
+  if (d.error) { $('statsnote').textContent = ''; return toast(isNet(d.error) ? 'No signal.' : d.error.message); }
+  STATS = { d: d.data || [], m0 };
+  const P = [['Today', t0], ['This week', w0], ['This month', m0]];
+  const agg = (uid, since) => {
+    const ds = (d.data || []).filter((x) => (!uid || x.user_id === uid) && new Date(x.delivered_at) >= since);
+    const ok = ds.filter((x) => x.status !== 'failed').length;
+    return { ok, bad: ds.length - ok, ret: (p.data || []).filter((x) => (!uid || x.user_id === uid) && new Date(x.picked_at) >= since).length, km: (k.data || []).filter((x) => (!uid || x.user_id === uid) && x.day >= dstr(since)).reduce((a, x) => a + Number(x.km), 0) };
+  };
+  const cells = (a) => `<td class="grp">${a.ok}</td><td>${a.bad}</td><td>${a.ret}</td><td>${a.km ? kmf(a.km) : '–'}</td>`;
+  $('statstable').innerHTML = `<table class="st"><thead><tr><th></th>${P.map(([l]) => `<th colspan="4" class="grp" style="text-align:center">${l}</th>`).join('')}</tr><tr><th>Driver</th>${P.map(() => '<th class="grp">✓</th><th>✗</th><th>↩</th><th>km</th>').join('')}</tr></thead><tbody>` +
+    drivers.map((dr) => `<tr><td><span style="--dc:${dr.color}"><span class="dot"></span></span>${esc(nameOf(dr.user_id))}</td>${P.map(([, s]) => cells(agg(dr.user_id, s))).join('')}</tr>`).join('') +
+    `</tbody><tfoot><tr><td>Branch total</td>${P.map(([, s]) => cells(agg(null, s))).join('')}</tr></tfoot></table><p class="mut" style="margin:8px 0 0">✓ delivered · ✗ not delivered · ↩ returns · km from each driver’s home base</p>`;
+  const month = (d.data || []).filter((x) => new Date(x.delivered_at) >= m0);
+  const by = {}; month.filter((x) => x.status !== 'failed').forEach((x) => { const k2 = x.place_id || x.shop_name.toLowerCase(); (by[k2] = by[k2] || { name: x.shop_name, n: 0 }).n++; });
+  const top = Object.values(by).sort((a, b) => b.n - a.n).slice(0, 10);
+  $('topshops').innerHTML = top.map((x, i) => `<div class="ln"><span>${i + 1}. ${esc(x.name)}</span><b>${x.n}</b></div>`).join('') || '<p class="mut">No deliveries yet this month.</p>';
+  const rs = {}; month.filter((x) => x.status === 'failed').forEach((x) => { const r = (x.reason || 'No reason').trim(); rs[r] = (rs[r] || 0) + 1; });
+  $('reasons').innerHTML = Object.entries(rs).sort((a, b) => b[1] - a[1]).map(([r, n]) => `<div class="ln"><span>${esc(r)}</span><b>${n}</b></div>`).join('') || '<p class="mut">None this month.</p>';
+  $('statsnote').textContent = 'Updated ' + fmt(new Date());
+}
+$('csv').onclick = () => {
+  if (!STATS) return;
+  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = STATS.d.filter((x) => new Date(x.delivered_at) >= STATS.m0);
+  const csv = '﻿Date,Time,Driver,Shop,Address,Status,PSI,Reason,Note\n' + rows.map((l) => { const d = new Date(l.delivered_at); return [dstr(d), d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), nameOf(l.user_id), l.shop_name, l.address, l.status === 'failed' ? 'Not delivered' : 'Delivered', (l.psi || []).map((n) => 'PSI-' + n).join(' '), l.reason, l.note].map(q).join(','); }).join('\n');
+  const u = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), a = document.createElement('a');
+  a.href = u; a.download = 'branch_deliveries_' + dstr(STATS.m0).slice(0, 7) + '.csv'; a.click(); URL.revokeObjectURL(u);
+};
+
+/* ---------- stock & shops ---------- */
+const nf = (n) => String(Math.round(Number(n) * 100) / 100);
+const lowOf = (key) => stock.filter((i) => i.shop_key === key && Number(i.have) < Number(i.target));
+async function loadStock() { const r = await sb.from('stock_items').select('*').order('created_at'); if (!r.error) stock = r.data || []; }
+function renderShopList() {
+  const m = new Map(); shops.forEach((s) => m.set(s.key, { key: s.key, name: s.name, place_id: s.place_id }));
+  stock.forEach((i) => { if (!m.has(i.shop_key)) m.set(i.shop_key, { key: i.shop_key, name: i.shop_name }); });
+  const q = ($('sfilter').value || '').trim().toLowerCase(), lo = $('lowonly').checked;
+  const list = [...m.values()].map((s) => ({ ...s, low: lowOf(s.key).length, n: stock.filter((i) => i.shop_key === s.key).length }))
+    .filter((s) => (!q || s.name.toLowerCase().includes(q)) && (!lo || s.low)).sort((a, b) => b.low - a.low || a.name.localeCompare(b.name));
+  G.slist = new Map(list.map((s) => [s.key, s]));
+  $('slist').innerHTML = list.map((s) => `<button class="srow2${selShop && selShop.key === s.key ? ' on' : ''}" data-k="${esc(s.key)}"><span>${esc(s.name)}</span>${s.low ? `<span class="need">${s.low} low</span>` : s.n ? `<span class="mut">${s.n} items</span>` : ''}</button>`).join('') || '<p class="mut">No shops.</p>';
+}
+$('sfilter').oninput = renderShopList; $('lowonly').onchange = renderShopList;
+$('slist').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; selShop = G.slist.get(b.dataset.k); renderShopList(); openShop(); };
+async function openShop() {
+  const s = selShop; if (!s) return;
+  const items = stock.filter((i) => i.shop_key === s.key), low = lowOf(s.key);
+  const pl = s.place_id || (shops.find((x) => x.key === s.key) || {}).place_id;
+  $('spanel').innerHTML = `<div class="row sp"><b style="font-size:19px">${esc(s.name)}</b><button class="g s" id="sp-copy" ${low.length ? '' : 'disabled'}>Copy needs</button></div>
+    <div class="sec">Stock</div>${items.length ? (low.length ? `<p><b class="need">Needs ${low.length}:</b> ${low.map((i) => esc(nf(i.target - i.have)) + ' × ' + esc(i.item)).join(', ')}</p>` : '<p class="mut">✓ Everything OK.</p>') +
+      items.map((i) => `<div class="ln"><span>${esc(i.item)}<br><span class="mut">Should have ${esc(nf(i.target))}${Number(i.have) < Number(i.target) ? ` · <span class="need">needs ${esc(nf(i.target - i.have))}</span>` : ''}</span></span><span class="row"><button class="g s" data-qm="${i.id}">−</button><b style="min-width:28px;text-align:center">${esc(nf(i.have))}</b><button class="g s" data-qp="${i.id}">+</button></span></div>`).join('') : '<p class="mut">No stock list. The driver or rep sets it up in the app.</p>'}
+    <div class="sec">Recent deliveries</div><div id="sp-del"><p class="mut">Loading…</p></div>
+    <div class="sec">Returns</div><div id="sp-ret"><p class="mut">Loading…</p></div>`;
+  $('sp-copy').onclick = async () => { try { await navigator.clipboard.writeText(s.name + ' needs:\n' + low.map((i) => '- ' + nf(i.target - i.have) + ' × ' + i.item).join('\n')); toast('Copied.'); } catch (e) { toast('Couldn’t copy.'); } };
+  const by = (q) => (pl ? q.eq('place_id', pl) : q.ilike('shop_name', String(s.name).replace(/[\\%_]/g, (m) => '\\' + m)));
+  const [d, p] = await Promise.all([
+    by(sb.from('deliveries').select('*').in('user_id', ids())).order('delivered_at', { ascending: false }).limit(15),
+    by(sb.from('pickups').select('*').in('user_id', ids())).order('picked_at', { ascending: false }).limit(10),
+  ]);
+  if (selShop !== s) return;
+  G.sret = p.data || [];
+  $('sp-del').innerHTML = (d.data || []).map((x) => `<div class="ln"><span>${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))}<br>${x.status === 'failed' ? `<span class="bad">Not delivered · ${esc(x.reason || '')}</span>` : `<span class="mut">${esc(pf(x.psi))}${x.note ? ' · ' + esc(x.note) : ''}</span>`}</span></div>`).join('') || '<p class="mut">None yet.</p>';
+  $('sp-ret').innerHTML = G.sret.map((x) => `<div class="ln"><span>${fdate(x.picked_at)} · ${esc(nameOf(x.user_id))}${x.note ? '<br><span class="mut">' + esc(x.note) + '</span>' : ''}</span>${x.photo_path ? `<button class="g s" data-ph="${x.id}">📎 Photo</button>` : ''}</div>`).join('') || '<p class="mut">None.</p>';
+}
+$('spanel').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.ph) return showPhoto((G.sret || []).find((x) => x.id === b.dataset.ph));
+  const id = b.dataset.qm || b.dataset.qp; if (!id) return;
+  const i = stock.find((x) => x.id === id); if (!i) return;
+  i.have = Math.max(0, Number(i.have) + (b.dataset.qp ? 1 : -1));
+  openShop(); renderShopList();
+  const r = await sb.from('stock_items').update({ have: i.have, updated_at: new Date().toISOString() }).eq('id', id);
+  if (r.error) toast(isNet(r.error) ? 'No signal. Not saved.' : r.error.message);
+};

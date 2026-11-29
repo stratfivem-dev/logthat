@@ -10,6 +10,7 @@ const FILES = {
   'counter.html': 'text/html; charset=utf-8',
   'counter.css': 'text/css; charset=utf-8',
   'counter.js': 'text/javascript; charset=utf-8',
+  'charts.js': 'text/javascript; charset=utf-8',
   'manifest.json': 'application/manifest+json',
   'favicon.ico': 'image/x-icon',
   'favicon-32.png': 'image/png',

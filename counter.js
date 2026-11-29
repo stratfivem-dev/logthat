@@ -25,7 +25,7 @@ const chipHtml = (v) => parsePsi(v).map((n, k) => `<span class="chip">PSI-${n}<b
 let ME = null, ALLM = [], MYT = [], TEAM = null, members = [], drivers = [], STOPS = [], DAYD = [], DAYP = [], KM = {};
 let shops = [], stock = [], picked = null, G = {}, day = dstr(Date.now()), view = 'live', timer = null, map = null, mk = [], iw = null, selShop = null;
 const color = (uid) => (drivers.find((d) => d.user_id === uid) || {}).color || '#888';
-const nameOf = (uid) => { const m = members.find((x) => x.user_id === uid); return m ? (m.display_name || 'Driver') + (uid === ME.id && m.role !== 'driver' && !/^me$/i.test(m.display_name || '') ? ' (you)' : '') : 'Driver'; };
+const nameOf = (uid) => { const m = members.find((x) => x.user_id === uid); return m ? m.display_name || 'Driver' : 'Driver'; };
 const ids = () => drivers.map((d) => d.user_id);
 const shopKey = (x) => x.place_id || String(x.shop_name || x.name || '').trim().toLowerCase();
 
@@ -67,15 +67,15 @@ async function start() {
 }
 async function loadTeam() {
   members = ALLM.filter((x) => x.team_id === TEAM);
-  const list = members.filter((x) => x.role === 'driver');
-  if (!list.some((x) => x.user_id === ME.id)) { const me = members.find((x) => x.user_id === ME.id); if (me) list.push(me); }
-  drivers = list.map((x, i) => ({ ...x, color: COLORS[i % COLORS.length] }));
-  $('driver').innerHTML = drivers.map((x) => `<option value="${x.user_id}">${esc(nameOf(x.user_id))}${x.role !== 'driver' ? ' (for testing)' : ''}</option>`).join('');
+  // Only people with the Driver role are drivers. Counter and manager accounts never show as a driver.
+  drivers = members.filter((x) => x.role === 'driver').map((x, i) => ({ ...x, color: LTCharts.catColor(i) }));
+  $('chdrv').innerHTML = '<option value="">All drivers</option>' + drivers.map((x) => `<option value="${x.user_id}">${esc(x.display_name || 'Driver')}</option>`).join('');
+  $('driver').innerHTML = drivers.map((x) => `<option value="${x.user_id}">${esc(nameOf(x.user_id))}</option>`).join('') || '<option value="">No drivers yet</option>';
   const last = localStorage.getItem('cdriver'); if (last && drivers.some((x) => x.user_id === last)) $('driver').value = last;
   await loadKey();
   await Promise.all([loadShops(), loadStock(), loadBoard()]);
   if (!G.started) { G.started = true; setupMaps(); }
-  if (view === 'stats') loadStats(); if (view === 'shops') renderShopList();
+  if (view === 'stats') loadStats(); if (view === 'shops') renderShopList(); if (view === 'charts') loadCharts();
 }
 async function loadKey() {
   try {
@@ -89,7 +89,8 @@ const gKey = () => localStorage.getItem('gmkey_team') || localStorage.getItem('g
 document.querySelector('.ctabs').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return; view = b.dataset.v;
   document.querySelectorAll('.ctabs button').forEach((x) => x.classList.toggle('on', x === b));
-  ['live', 'stats', 'shops'].forEach((v) => $('v-' + v).classList.toggle('hide', v !== view));
+  ['live', 'stats', 'shops', 'charts'].forEach((v) => $('v-' + v).classList.toggle('hide', v !== view));
+  if (view === 'charts') loadCharts();
   if (view === 'stats') loadStats(); if (view === 'shops') { loadStock().then(renderShopList); }
   if (view === 'live') renderMap();
 };
@@ -371,3 +372,25 @@ $('spanel').onclick = async (e) => {
   const r = await sb.from('stock_items').update({ have: i.have, updated_at: new Date().toISOString() }).eq('id', id);
   if (r.error) toast(isNet(r.error) ? 'No signal. Not saved.' : r.error.message);
 };
+
+/* ---------- charts ---------- */
+$('chpick').innerHTML = LTCharts.picker('ch');
+['ch-r', 'ch-a', 'ch-b', 'chdrv'].forEach((id) => $(id).addEventListener('change', () => { $('ch-c').classList.toggle('hide', $('ch-r').value !== 'custom'); loadCharts(); }));
+async function loadCharts() {
+  if (!drivers.length) { $('chbody').innerHTML = '<div class="card"><p class="mut">No drivers in this branch yet.</p></div>'; return; }
+  const R = LTCharts.range($('ch-r').value, $('ch-a').value, $('ch-b').value);
+  const who = $('chdrv').value ? [$('chdrv').value] : ids();
+  const a = new Date(R.from + 'T00:00:00').toISOString(), b = new Date(new Date(R.to + 'T00:00:00').getTime() + 864e5).toISOString();
+  $('chbody').style.opacity = .5;
+  const [d, p, k] = await Promise.all([
+    sb.from('deliveries').select('user_id,delivered_at,status,reason,shop_name,place_id,address,psi').in('user_id', who).gte('delivered_at', a).lt('delivered_at', b).order('delivered_at').limit(10000),
+    sb.from('pickups').select('user_id,picked_at').in('user_id', who).gte('picked_at', a).lt('picked_at', b).limit(5000),
+    sb.from('run_km').select('user_id,day,km').in('user_id', who).gte('day', R.from).lte('day', R.to),
+  ]);
+  $('chbody').style.opacity = 1;
+  if (d.error) { $('chbody').innerHTML = `<p class="mut">${isNet(d.error) ? 'No signal.' : esc(d.error.message)}</p>`; return; }
+  const name = (x) => { const s = shops.find((y) => x.place_id && y.place_id === x.place_id); return s ? s.name : x.shop_name; };
+  const A = LTCharts.aggregate(d.data || [], p.data || [], k.error ? [] : k.data || [], R.from, R.to, name);
+  const byDriver = $('chdrv').value ? [] : drivers.map((dr) => ({ label: dr.display_name || 'Driver', value: (d.data || []).filter((x) => x.user_id === dr.user_id && x.status !== 'failed').length, color: dr.color }));
+  LTCharts.render($('chbody'), A, { byDriver });
+}

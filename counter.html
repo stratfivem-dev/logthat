@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Counter · logthat</title>
 <link rel="icon" href="favicon.ico" sizes="any">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=20">
 <link rel="stylesheet" href="counter.css?v=7">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 </head>
@@ -29,7 +29,7 @@
       <h1>Counter</h1>
       <select id="team" class="hide" style="width:auto;margin:0"></select>
       <span class="mut" id="teamname"></span>
-      <div class="ctabs"><button class="g s on" data-v="live">Live</button><button class="g s" data-v="stats">Stats</button><button class="g s" data-v="shops">Stock &amp; shops</button></div>
+      <div class="ctabs"><button class="g s on" data-v="live">Live</button><button class="g s" data-v="stats">Stats</button><button class="g s" data-v="shops">Stock &amp; shops</button><button class="g s" data-v="charts">Charts</button></div>
       <span class="grow"></span>
       <div class="row cpsi"><input id="psiq" placeholder="Look up a PSI" inputmode="decimal" style="margin:0"><button class="g" id="psigo">Find</button></div>
       <input id="day" type="date" style="width:auto;margin:0">
@@ -83,6 +83,12 @@
       </div>
     </div>
 
+    <!-- CHARTS -->
+    <div id="v-charts" class="hide">
+      <div class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:12px"><select id="chdrv" style="width:auto;margin:0"></select><span id="chpick"></span></div>
+      <div id="chbody"><p class="mut">Loading…</p></div>
+    </div>
+
     <!-- STOCK & SHOPS -->
     <div id="v-shops" class="hide cshops">
       <div class="card">
@@ -97,6 +103,7 @@
 </main>
 <dialog id="dlg"><div id="dlgbody"></div></dialog>
 <div class="toast" id="toast"></div>
-<script src="counter.js?v=7"></script>
+<script src="charts.js?v=1"></script>
+<script src="counter.js?v=8"></script>
 </body>
 </html>

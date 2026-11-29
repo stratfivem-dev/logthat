@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
 <main>
@@ -134,11 +134,15 @@
     </section>
 
     <section id="v-log" class="hide">
+      <div class="seg" style="margin-bottom:12px"><button class="on" data-lv="list">List</button><button data-lv="charts">📊 Charts</button></div>
+      <div id="logcharts" class="hide"><div id="lc-pick" style="margin-bottom:12px"></div><div id="lc-body"><p class="mut">Loading…</p></div></div>
+      <div id="loglistwrap">
       <div class="row" style="margin-bottom:10px"><input id="lsq" placeholder="Search all days: shop or PSI number" style="margin:0"><button id="lsgo">Search</button></div>
       <div id="lsres"></div>
       <div class="row sp" style="margin-bottom:8px"><span class="mut">Day</span><input class="dayin" type="date" style="width:auto;margin:0"></div>
       <div class="card"><div id="loglist"></div>
         <div id="kmline" class="mut" style="margin-top:10px"></div><div class="row sp" style="margin-top:10px"><span class="mut" id="tot"></span><span class="row"><button id="exp" class="g">⬇ Export</button><button id="tsum" class="g hide">Teams</button><button id="mail" class="g">✉️ Email</button></span></div>
+      </div>
       </div>
     </section>
   </div>
@@ -148,6 +152,7 @@
 <dialog id="dlg"><div id="dlgbody"></div></dialog>
 <div class="toast" id="toast"></div>
 
+<script src="charts.js?v=1"></script>
 <script>
 // Came from an emailed 'set your password' link?
 const AUTHLINK=/type=(recovery|invite|signup|magiclink)/.test(location.hash);
@@ -1748,6 +1753,26 @@ $('shopnew').onclick=()=>{
     $('dlg').close();await loadShops();renderRoundChips();renderStockShops();toast('Saved '+name+'. It’s in Quick add for your branch.');
   };
 };
+
+/* ---------- charts (Log > Charts) ---------- */
+let lv='list';
+$('lc-pick').innerHTML=LTCharts.picker('lc');
+document.querySelector('#v-log .seg').onclick=e=>{const b=e.target.closest('button');if(!b)return;lv=b.dataset.lv;document.querySelectorAll('#v-log .seg button').forEach(x=>x.classList.toggle('on',x===b));$('logcharts').classList.toggle('hide',lv!=='charts');$('loglistwrap').classList.toggle('hide',lv==='charts');if(lv==='charts')loadCharts()};
+['lc-r','lc-a','lc-b'].forEach(id=>$(id).addEventListener('change',()=>{$('lc-c').classList.toggle('hide',$('lc-r').value!=='custom');loadCharts()}));
+async function loadCharts(){
+  const R=LTCharts.range($('lc-r').value,$('lc-a').value,$('lc-b').value),uid=ME||await myId();if(!uid)return;
+  if($('lc-r').value==='custom'&&!($('lc-a').value&&$('lc-b').value)){$('lc-a').value=$('lc-a').value||R.from;$('lc-b').value=$('lc-b').value||R.to}
+  const a=new Date(R.from+'T00:00:00').toISOString(),b=new Date(new Date(R.to+'T00:00:00').getTime()+864e5).toISOString();
+  $('lc-body').style.opacity=.5;
+  const [d,p,k]=await Promise.all([
+    sb.from('deliveries').select('delivered_at,status,reason,shop_name,place_id,address,psi').eq('user_id',uid).gte('delivered_at',a).lt('delivered_at',b).order('delivered_at').limit(5000),
+    sb.from('pickups').select('picked_at').eq('user_id',uid).gte('picked_at',a).lt('picked_at',b).limit(2000),
+    sb.from('run_km').select('day,km').eq('user_id',uid).gte('day',R.from).lte('day',R.to)]);
+  $('lc-body').style.opacity=1;
+  if(d.error)return $('lc-body').innerHTML=`<p class="mut">${isNet(d.error)?'No signal. Charts need a connection.':esc(d.error.message)}</p>`;
+  const A=LTCharts.aggregate(d.data||[],p.data||[],k.error?[]:(k.data||[]),R.from,R.to,x=>knownName(x.place_id,x.shop_name));
+  LTCharts.render($('lc-body'),A,{});
+}
 
 /* ---------- tabs ---------- */
 function setTab(t){

@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <main>
@@ -44,8 +44,8 @@
       </div>
       <div class="card">
         <div class="row sp"><b>Quick add</b><span class="row"><button class="g s" id="shopnew">＋ New shop</button><button class="g s" id="shopedit">✎ Edit</button></span></div>
-        <input id="shopfilter" placeholder="Filter shops" style="margin:8px 0">
-        <div id="shopchips" class="row" style="flex-wrap:wrap;max-height:190px;overflow:auto"></div>
+        <input id="shopfilter" placeholder="Type to find a shop" style="margin:8px 0" autocomplete="off">
+        <div id="shopchips"></div>
       </div>
       <div class="card stopcard">
         <b>Add a stop</b>
@@ -60,8 +60,8 @@
       <div class="card">
         <b>Log a return</b>
         <div class="mut" style="margin:6px 0">Shop</div>
-        <input id="rshopfilter" placeholder="Filter shops" style="margin-bottom:8px">
-        <div id="rshopchips" class="row" style="flex-wrap:wrap;max-height:160px;overflow:auto;margin-bottom:8px"></div>
+        <input id="rshopfilter" placeholder="Type to find a shop" style="margin-bottom:8px" autocomplete="off">
+        <div id="rshopchips" style="margin-bottom:8px"></div>
         <div class="mut" style="margin:0 0 6px">Or search</div>
         <div id="rsearch"><input id="rplain" placeholder="Search a shop"></div>
         <div id="rsel" class="mut" style="margin:0 0 8px"></div>
@@ -82,8 +82,8 @@
       </div>
       <div class="card">
         <b>Add shops to <span id="rddayname"></span></b>
-        <input id="rdfilter" placeholder="Filter your shops" style="margin:8px 0">
-        <div id="rdchips" class="row" style="flex-wrap:wrap;max-height:190px;overflow:auto;margin-bottom:10px"></div>
+        <input id="rdfilter" placeholder="Type to find a shop" style="margin:8px 0" autocomplete="off">
+        <div id="rdchips" style="margin-bottom:10px"></div>
         <div class="mut" style="margin:0 0 6px">Or search</div>
         <div id="rdsearch"><input placeholder="Search needs your Google key" disabled></div>
         <button class="g" id="rdpaste" style="width:100%">📋 Import a list</button>
@@ -92,10 +92,10 @@
 
     <section id="v-stock" class="hide">
       <div class="card">
-        <b>Workshop stock</b>
+        <div class="row sp"><b>Shops we stock</b><button class="g s" id="staddshop">＋ Add a shop</button></div>
         <p class="mut hide" id="sterr" style="margin:8px 0"></p>
-        <input id="stfilter" placeholder="Filter shops" style="margin:8px 0">
-        <div id="stshops" class="row" style="flex-wrap:wrap;max-height:220px;overflow:auto"></div>
+        <input id="stfilter" class="hide" placeholder="Filter" style="margin:10px 0 4px">
+        <div id="stshops" style="margin-top:6px"></div>
       </div>
       <div class="card hide" id="stcard">
         <div class="row sp"><b id="stname" style="font-size:17px"></b><span class="row"><button class="g s" id="stshop">Shop page</button><button class="g s" id="stclose">✕</button></span></div>
@@ -105,6 +105,7 @@
         <div style="margin-top:12px">
           <input id="stnew" placeholder="Add an item (e.g. Oil filter Z418)">
           <div class="row"><input id="sttgt" type="number" inputmode="numeric" min="0" placeholder="Should have" style="margin:0"><input id="sthave" type="number" inputmode="numeric" min="0" placeholder="Has now" style="margin:0"><button id="stadd">Add</button></div>
+          <button class="g s" id="ststop" style="margin-top:14px">Stop stocking this shop</button>
         </div>
       </div>
     </section>
@@ -125,8 +126,11 @@
 
     <section id="v-map" class="hide">
       <div class="row sp" style="margin-bottom:8px"><span class="mut">Day</span><input class="dayin" type="date" style="width:auto;margin:0"></div>
+      <div class="card mapsum" id="mapsum"></div>
+      <div class="row maptg" style="flex-wrap:wrap;gap:8px;margin:0 0 10px"><label class="tabchk"><input type="checkbox" id="mroute" checked> Route line</label><label class="tabchk"><input type="checkbox" id="mtodo" checked> Still to deliver</label><label class="tabchk"><input type="checkbox" id="mbase" checked> Home base</label></div>
       <div id="map"></div>
       <p class="mut" id="mapnote"></p>
+      <div class="card maptlc"><b>Timeline</b><div id="maptl" style="margin-top:6px"></div></div>
     </section>
 
     <section id="v-log" class="hide">
@@ -202,7 +206,7 @@ async function boot(){
 }
 $('loginBtn').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});if(error)toast(error.message);else{$('login').classList.add('hide');start()}};
 async function start(){
-  $('app').classList.remove('hide');$('nav').classList.remove('hide');updPend();applyMode();checkAdmin();renderShops();loadShops();loadSettings();listen();loadStock();loadNotes();loadRound();
+  $('app').classList.remove('hide');$('nav').classList.remove('hide');updPend();applyMode();checkAdmin();renderShops();loadShops();loadUsage();loadSettings();listen();loadStock();loadNotes();loadRound();
   document.querySelectorAll('.dayin').forEach(i=>{i.value=day;i.onchange=()=>{day=i.value;document.querySelectorAll('.dayin').forEach(x=>x.value=day);loadLogs()}});
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   window.addEventListener('online',()=>{flush();syncNotes()});setInterval(flush,30000);
@@ -346,6 +350,7 @@ async function commitStop(s,part,msg){
   s.done=true;s.status=row.status;s.reason=row.reason;s.psi=row.psi;delete drafts[s.id];delete pend[s.id];
   undoMap[s.id]={id:row.id,note:row.note||null};saveUndo();
   day=dstr(Date.now());document.querySelectorAll('.dayin').forEach(x=>x.value=day);
+  if(G.use){const k=shopKey(s);G.use.set(k,(G.use.get(k)||0)+1)}
   renderStops();loadLogs();return true;
 }
 let undoMap={};
@@ -459,7 +464,7 @@ try{myShops=JSON.parse(localStorage.getItem('dlshops')||'[]')}catch(e){}
 async function loadShops(){
   const r=await sb.from('shops').select('*').order('name');if(r.error)return;
   // Shops are shared across the branch: several people may have saved the same one, so show it once
-  const seen=new Map();(r.data||[]).forEach(x=>{const o=seen.get(x.key);if(!o||(ME&&x.user_id===ME&&o.user_id!==ME))seen.set(x.key,x)});
+  const seen=new Map(),stk=new Set((r.data||[]).filter(x=>x.stocked).map(x=>x.key));(r.data||[]).forEach(x=>{const o=seen.get(x.key);if(!o||(ME&&x.user_id===ME&&o.user_id!==ME))seen.set(x.key,{...x,stocked:stk.has(x.key)})});
   myShops=[...seen.values()].sort((a,b)=>a.name.localeCompare(b.name));try{localStorage.setItem('dlshops',JSON.stringify(myShops))}catch(e){}renderShops();if(typeof renderRoundChips==='function')renderRoundChips();
 }
 async function saveShop(x){
@@ -468,17 +473,52 @@ async function saveShop(x){
   const r=await sb.from('shops').upsert({name,key,place_id:x.place_id||null,address:x.address||null,lat:x.lat??null,lng:x.lng??null},{onConflict:'user_id,key',ignoreDuplicates:true});
   if(!r.error)loadShops();
 }
+// Quick add: equal tiles. Favourites and most-used first, the rest A–Z behind "All shops".
+const favs=()=>(SET.prefs&&SET.prefs.fav)||[];
+const tile=(s,extra)=>`<button class="tile${favs().includes(shopKey(s))?' fav':''}" data-sh="${s.id}"><span class="tn">${esc(s.name)}</span>${extra||''}</button>`;
+const editTile=s=>`<div class="tile edit"><span class="tn">${esc(s.name)}</span><span class="row"><button class="g s" data-fav="${s.id}" aria-label="Favourite">${favs().includes(shopKey(s))?'★':'☆'}</button><button class="g s" data-del="${s.id}" aria-label="Remove">✕</button></span></div>`;
+async function loadUsage(){
+  try{
+    const since=new Date(Date.now()-30*864e5).toISOString(),uid=ME||await myId();if(!uid)return;
+    const [d,p]=await Promise.all([sb.from('deliveries').select('shop_name,place_id').eq('user_id',uid).gte('delivered_at',since).limit(3000),sb.from('pickups').select('shop_name,place_id').eq('user_id',uid).gte('picked_at',since).limit(1000)]);
+    const m=new Map();[...(d.data||[]),...(p.data||[])].forEach(x=>{const k=shopKey(x);m.set(k,(m.get(k)||0)+1)});
+    G.use=m;renderShops();
+  }catch(e){}
+}
 function renderShops(){
-  [['shopchips','shopfilter'],['rshopchips','rshopfilter']].forEach(([c,f])=>{
+  [['shopchips','shopfilter',true],['rshopchips','rshopfilter',false]].forEach(([c,f,canEdit])=>{
     const el=$(c);if(!el)return;const q=($(f).value||'').trim().toLowerCase();
-    const list=myShops.filter(s=>!q||s.name.toLowerCase().includes(q));
-    el.innerHTML=list.map(s=>`<button class="g s" data-sh="${s.id}">${editShops?'✕ ':''}${esc(s.name)}</button>`).join('')||`<span class="mut">${myShops.length?'No match.':'Shops you add or log are saved here.'}</span>`;
+    if(!myShops.length){el.innerHTML='<p class="mut">Shops you add or log are saved here.</p>';return}
+    const use=G.use||new Map(),fv=favs(),byName=(a,b)=>a.name.localeCompare(b.name);
+    if(canEdit&&editShops){
+      el.innerHTML='<p class="mut" style="margin:0 0 8px">☆ to make a favourite (always at the top). ✕ removes a shop for the whole branch.</p><div class="tiles">'+myShops.filter(s=>!q||s.name.toLowerCase().includes(q)).sort(byName).map(editTile).join('')+'</div>';return;
+    }
+    if(q){
+      const hits=myShops.filter(s=>s.name.toLowerCase().includes(q)).sort((a,b)=>(fv.includes(shopKey(b))-fv.includes(shopKey(a)))||((use.get(shopKey(b))||0)-(use.get(shopKey(a))||0))||byName(a,b));
+      el.innerHTML=hits.length?'<div class="tiles">'+hits.slice(0,60).map(s=>tile(s)).join('')+'</div>':'<p class="mut">No match. Try ＋ New shop, or search below.</p>';return;
+    }
+    const fav=myShops.filter(s=>fv.includes(shopKey(s))).sort(byName);
+    const often=myShops.filter(s=>!fv.includes(shopKey(s))&&use.get(shopKey(s))).sort((a,b)=>use.get(shopKey(b))-use.get(shopKey(a))).slice(0,6);
+    const shown=new Set([...fav,...often].map(s=>s.id)),rest=myShops.filter(s=>!shown.has(s.id)).sort(byName);
+    G.allOpen=G.allOpen||{};const open=G.allOpen[c]||(!fav.length&&!often.length&&myShops.length<=8);
+    el.innerHTML=(fav.length?'<div class="tsec">★ Favourites</div><div class="tiles">'+fav.map(s=>tile(s)).join('')+'</div>':'')+
+      (often.length?'<div class="tsec">Most used</div><div class="tiles">'+often.map(s=>tile(s)).join('')+'</div>':'')+
+      (rest.length?(fav.length||often.length?`<button class="g s tall" data-all="${c}">${open?'Hide':'All shops'} · ${rest.length}</button>`:'')+(open?'<div class="tiles" style="margin-top:8px">'+rest.map(s=>tile(s)).join('')+'</div>':''):'');
   });
 }
+async function saveFav(keys){
+  SET.prefs={...(SET.prefs||{}),fav:keys};try{localStorage.setItem('dlset',JSON.stringify(SET))}catch(e){}
+  renderShops();
+  const uid=ME||await myId();if(uid)sb.from('settings').upsert({user_id:uid,prefs:SET.prefs},{onConflict:'user_id'}).then(()=>{});
+}
 async function shopTap(e,mode){
-  const b=e.target.closest('button');if(!b||!b.dataset.sh)return;
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.all){G.allOpen=G.allOpen||{};G.allOpen[b.dataset.all]=!G.allOpen[b.dataset.all];return renderShops()}
+  if(b.dataset.fav){const s=myShops.find(x=>x.id===b.dataset.fav);if(!s)return;const k=shopKey(s),f=favs();return saveFav(f.includes(k)?f.filter(x=>x!==k):[...f,k])}
+  if(b.dataset.del){const s=myShops.find(x=>x.id===b.dataset.del);if(s&&confirm('Remove '+s.name+' from the branch shop list? It goes for everyone in your branch. Their logs and stock stay.')){await sb.from('shops').delete().eq('key',s.key);loadShops()}return}
+  if(!b.dataset.sh)return;
   const s=myShops.find(x=>x.id===b.dataset.sh);if(!s)return;
-  if(editShops){if(confirm('Remove '+s.name+' from the branch shop list? It goes for everyone in your branch. Their logs and stock stay.')){await sb.from('shops').delete().eq('key',s.key);loadShops()}return}
+  if(editShops&&mode==='add'){if(confirm('Remove '+s.name+' from the branch shop list? It goes for everyone in your branch. Their logs and stock stay.')){await sb.from('shops').delete().eq('key',s.key);loadShops()}return}
   if(mode==='add'){
     const r=await sb.from('plan_stops').insert({shop_name:s.name,place_id:s.place_id,address:s.address,lat:s.lat,lng:s.lng,psi:[],sort_order:stops.length}).select().single();
     if(r.error)return toast(isNet(r.error)?'No signal. Try again when you’re back online.':r.error.message);
@@ -787,20 +827,61 @@ async function scan(c,cls,id,btn){
   }
 }
 $('pcam').onclick=()=>scan($('ppsis'),'pp',null,$('pcam'));
+// Map page: summary, numbered drops in order, route line, home base, still-to-do stops, timeline.
+let mline=null,mkBy={};
+function mapVisits(){
+  const gs=groups().map(g=>{
+    const ts=[...g.items.map(l=>l.delivered_at),...g.picks.map(p=>p.picked_at)].map(t=>new Date(t).getTime());
+    const ok=g.items.filter(l=>l.status!=='failed').length,bad=g.items.length-ok;
+    return {...g,t:Math.min(...ts),ok,bad};
+  }).sort((a,b)=>a.t-b.t);
+  gs.forEach((g,i)=>g.n=i+1);
+  return gs;
+}
+function renderMapInfo(vs){
+  if(!$('mapsum'))return;
+  const ok=logs.filter(l=>l.status!=='failed').length,bad=logs.length-ok;
+  const ts=[...logs.map(l=>l.delivered_at),...pickups.map(p=>p.picked_at)].map(t=>new Date(t).getTime()).sort((a,b)=>a-b);
+  const k=homeBase()&&kmCache[day],isToday=day===dstr(Date.now()),todo=isToday?stops.filter(x=>!x.done).length:0;
+  const span=ts.length>1?Math.round((ts[ts.length-1]-ts[0])/60000):0;
+  const item=(v,l,cls)=>`<div class="ms${cls?' '+cls:''}"><b>${v}</b><span>${l}</span></div>`;
+  $('mapsum').innerHTML=`<div class="msgrid">${item(ok,'delivered')}${bad?item(bad,'not delivered','warn'):''}${item(pickups.length,'returns')}${item(vs.length,'shops')}${k?item(kmf(k.km)+(k.est?' ≈':''),'km'):''}${ts.length?item(fmt(ts[0]),'first drop'):''}${ts.length>1?item(fmt(ts[ts.length-1]),'last drop'):''}${span?item(Math.floor(span/60)+'h '+(span%60)+'m','first to last'):''}${todo?item(todo,'still to do'):''}</div>`;
+  $('maptl').innerHTML=vs.map(g=>`<button class="tl" data-tl="${esc(g.place_id||g.name.toLowerCase())}"><span class="tln ${g.bad&&!g.ok?'bad':!g.items.length?'ret':''}">${g.n}</span><span class="stn"><b>${esc(g.name)}</b><small>${[...g.items.map(l=>fmt(l.delivered_at)+' · '+(l.status==='failed'?'Not delivered'+(l.reason?' ('+esc(l.reason)+')':''):esc(pf(l.psi)))),...g.picks.map(p=>fmt(p.picked_at)+' · ↩ Return'+(p.note?' · '+esc(p.note):''))].join('<br>')}</small></span>${g.lat==null?'<span class="mut" style="font-size:12px">no pin</span>':''}</button>`).join('')||'<p class="mut">Nothing logged on this day.</p>';
+}
 function renderMap(){
+  const vs=mapVisits();renderMapInfo(vs);
   if(tab!=='map'||!G.maps)return;
   if(!map)map=new G.maps.Map($('map'),{center:{lat:-39.0556,lng:174.0752},zoom:12,minZoom:5,restriction:{latLngBounds:{north:-33.5,south:-48,west:165.5,east:179.5},strictBounds:false},mapId:'DEMO_MAP_ID',streetViewControl:false,mapTypeControl:false});
-  mk.forEach(m=>m.map=null);mk=[];iw=iw||new google.maps.InfoWindow();
-  const gs=groups().filter(g=>g.lat!=null),bounds=new google.maps.LatLngBounds();
-  gs.forEach(g=>{
-    const pos={lat:g.lat,lng:g.lng},m=new G.marker.AdvancedMarkerElement({map,position:pos,title:g.name});
-    m.addListener('click',()=>{iw.setContent(`<div class="iw"><b>${esc(g.name)}</b><br>${esc(g.address||'')}<hr>${g.items.map(l=>`${fmt(l.delivered_at)} — ${lineOf(l)}${l.note?' · '+esc(l.note):''}`).join('<br>')}${g.picks.map(p=>`<br>↩ ${fmt(p.picked_at)} Return${p.note?' · '+esc(p.note):''}`).join('')}</div>`);iw.open({map,anchor:m})});
-    mk.push(m);bounds.extend(pos);
+  mk.forEach(m=>m.map=null);mk=[];mkBy={};if(mline){mline.setMap(null);mline=null}
+  iw=iw||new google.maps.InfoWindow();
+  const cs=getComputedStyle(document.documentElement),acc=cs.getPropertyValue('--acc').trim()||'#3d6ea6',warn='#c0562b',ret='#7a5bb0';
+  const bounds=new google.maps.LatLngBounds();let n=0;
+  const pin=(o)=>new G.marker.PinElement(o).element;
+  const add=(pos,content,title,html,key)=>{const m=new G.marker.AdvancedMarkerElement({map,position:pos,title,content});if(html)m.addListener('click',()=>{iw.setContent(html);iw.open({map,anchor:m})});mk.push(m);if(key)mkBy[key]=m;bounds.extend(pos);n++;return m};
+  const path=[];
+  const b=homeBase();
+  if(b&&$('mbase').checked){add(b,pin({background:'#16181a',borderColor:'#16181a',glyph:'🏠',scale:1.1}),'Home base',`<div class="iw"><b>Home base</b><br>${esc(SET.base_name||'')}</div>`);path.push(b)}
+  vs.filter(g=>g.lat!=null).forEach(g=>{
+    const pos={lat:Number(g.lat),lng:Number(g.lng)},col=g.ok?acc:g.bad?warn:ret,key=g.place_id||g.name.toLowerCase();
+    const sh=myShops.find(x=>shopKey(x)===key),nav='https://www.google.com/maps/dir/?api=1&destination='+pos.lat+','+pos.lng;
+    const html=`<div class="iw"><b>${g.n}. ${esc(g.name)}</b>${g.address?'<br><span style="color:#666">'+esc(g.address)+'</span>':''}<hr>${g.items.map(l=>`${fmt(l.delivered_at)} · ${l.status==='failed'?'<b style="color:'+warn+'">Not delivered</b> '+esc(l.reason||''):esc(pf(l.psi))}${l.note?'<br><i>'+esc(l.note)+'</i>':''}`).join('<br>')}${g.picks.map(p=>`<br>↩ ${fmt(p.picked_at)} Return${p.note?' · '+esc(p.note):''}`).join('')}${lowOf(key).length?`<br><b style="color:${warn}">🔧 ${lowOf(key).length} low on stock</b>`:''}<div style="margin-top:8px;display:flex;gap:12px"><a href="${nav}" target="_blank" rel="noopener">🧭 Navigate</a><a href="#" data-shopk="${esc(key)}" data-shopn="${esc(sh?sh.name:g.name)}">Shop page</a></div></div>`;
+    add(pos,pin({background:col,borderColor:col,glyph:String(g.n),glyphColor:'#fff'}),g.name,html,key);path.push(pos);
   });
-  if(gs.length>1)map.fitBounds(bounds,60);else if(gs.length){map.setCenter(bounds.getCenter());map.setZoom(16)}
-  const nopin=groups().length-gs.length;
-  $('mapnote').textContent=(gs.length?gs.length+' pin'+(gs.length>1?'s':'')+'. Tap one for details.':'No pins for this day.')+(nopin?' '+nopin+' shop(s) have no location.':'');
+  if(day===dstr(Date.now())&&$('mtodo').checked)stops.filter(x=>!x.done&&x.lat!=null).forEach((x,i)=>{
+    add({lat:Number(x.lat),lng:Number(x.lng)},pin({background:'#ffffff',borderColor:acc,glyphColor:acc,scale:.9}),x.shop_name,`<div class="iw"><b>${esc(x.shop_name)}</b><br>Still to deliver${(x.psi||[]).length?' · '+esc(pf(x.psi)):''}${x.address?'<br>'+esc(x.address):''}</div>`);
+  });
+  if($('mroute').checked&&path.length>1)mline=new google.maps.Polyline({map,path,strokeColor:acc,strokeOpacity:.75,strokeWeight:3,icons:[{icon:{path:google.maps.SymbolPath.FORWARD_OPEN_ARROW,scale:2.6,strokeColor:acc},offset:'40px',repeat:'110px'}]});
+  if(n>1)map.fitBounds(bounds,60);else if(n){map.setCenter(bounds.getCenter());map.setZoom(15)}
+  const nopin=vs.filter(g=>g.lat==null).length;
+  $('mapnote').textContent=(vs.length?'Numbers are the order you got there. Tap a pin or a line in the timeline.':'No drops on this day.')+(nopin?' '+nopin+' shop'+(nopin>1?'s':'')+' had no map location.':'')+($('mroute').checked&&path.length>1?' The route line joins drops in order (straight lines, not roads).':'');
 }
+['mroute','mtodo','mbase'].forEach(id=>$(id).onchange=renderMap);
+$('maptl').onclick=e=>{
+  const b=e.target.closest('button');if(!b||!b.dataset.tl)return;
+  const m=mkBy[b.dataset.tl];if(!m||!map)return toast('That shop has no map location.');
+  map.panTo(m.position);map.setZoom(16);google.maps.event.trigger(m,'click');
+  window.scrollTo({top:0,behavior:'smooth'});
+};
 
 /* ---------- returns / pickups ---------- */
 async function loadPickups(a,b){
@@ -983,19 +1064,46 @@ async function loadStock(){
   $('sterr').classList.add('hide');stock=r.data||[];saveStockL();
   renderStockShops();renderStock();renderStops();
 }
+// The shops we stock: marked as a stock shop, or already have stock items
+const ago=t=>{if(!t)return'';const d=Math.floor((Date.now()-new Date(t))/864e5);return d<=0?'today':d===1?'yesterday':d<7?d+' days ago':d<60?Math.floor(d/7)+' wk ago':Math.floor(d/30)+' mo ago'};
+function stockShops(){
+  const m=new Map();
+  myShops.filter(s=>s.stocked).forEach(s=>m.set(shopKey(s),{key:shopKey(s),name:s.name,address:s.address}));
+  stock.forEach(i=>{if(!m.has(i.shop_key)){const sh=myShops.find(s=>shopKey(s)===i.shop_key);m.set(i.shop_key,{key:i.shop_key,name:sh?sh.name:i.shop_name,address:sh&&sh.address})}});
+  return [...m.values()].map(s=>{const it=stock.filter(i=>i.shop_key===s.key);return{...s,n:it.length,low:lowOf(s.key).length,upd:it.reduce((a,i)=>i.updated_at&&i.updated_at>a?i.updated_at:a,'')}})
+    .sort((a,b)=>b.low-a.low||a.name.localeCompare(b.name));
+}
 function renderStockShops(){
   const el=$('stshops');if(!el)return;
-  const m=new Map();
-  myShops.forEach(s=>m.set(shopKey(s),{key:shopKey(s),name:s.name}));
-  stock.forEach(i=>{if(!m.has(i.shop_key))m.set(i.shop_key,{key:i.shop_key,name:i.shop_name})});
-  const q=($('stfilter').value||'').trim().toLowerCase();
-  const list=[...m.values()].filter(s=>!q||s.name.toLowerCase().includes(q)).map(s=>({...s,n:stock.filter(i=>i.shop_key===s.key).length,low:lowOf(s.key).length}))
-    .sort((a,b)=>b.low-a.low||(b.n>0)-(a.n>0)||a.name.localeCompare(b.name));
-  G.stk=new Map(list.map(s=>[s.key,s]));
-  el.innerHTML=list.map(s=>`<button class="g s${s.low?' warn':''}" data-stk="${esc(s.key)}">${esc(s.name)}${s.low?` · ${s.low} low`:s.n?` · ${s.n}`:''}</button>`).join('')||`<span class="mut">${m.size?'No match.':'Shops you add or log show here. Tap one to set up its stock.'}</span>`;
+  const all=stockShops(),q=($('stfilter').value||'').trim().toLowerCase();
+  $('stfilter').classList.toggle('hide',all.length<9);
+  const list=all.filter(s=>!q||s.name.toLowerCase().includes(q));
+  G.stk=new Map(all.map(s=>[s.key,s]));
+  el.innerHTML=list.map(s=>`<button class="strow${stSel&&stSel.key===s.key?' on':''}" data-stk="${esc(s.key)}"><span class="stn"><b>${esc(s.name)}</b><small>${s.n?s.n+' item'+(s.n>1?'s':''):'No items yet'}${s.upd?' · updated '+ago(s.upd):''}</small></span>${s.low?`<span class="need">${s.low} low</span>`:s.n?'<span class="okk">✓ OK</span>':''}</button>`).join('')
+    ||`<p class="mut">${all.length?'No match.':'No stock shops yet. Tap ＋ Add a shop to set one up.'}</p>`;
 }
 $('stfilter').oninput=renderStockShops;
-$('stshops').onclick=e=>{const b=e.target.closest('button');if(!b||!b.dataset.stk)return;const s=G.stk&&G.stk.get(b.dataset.stk);openStockFor(b.dataset.stk,s?s.name:b.textContent)};
+$('stshops').onclick=e=>{const b=e.target.closest('button');if(!b||!b.dataset.stk)return;const s=G.stk&&G.stk.get(b.dataset.stk);openStockFor(b.dataset.stk,s?s.name:'')};
+async function setStocked(key,on){
+  const r=await sb.from('shops').update({stocked:on}).eq('key',key);
+  if(r.error){toast(/stocked/.test(r.error.message)?'Run the new SQL in Supabase first (stock-shops.sql).':isNet(r.error)?'No signal. Try again.':r.error.message,9000);return false}
+  myShops.forEach(s=>{if(shopKey(s)===key)s.stocked=on});try{localStorage.setItem('dlshops',JSON.stringify(myShops))}catch(e){}
+  return true;
+}
+$('staddshop').onclick=()=>{
+  const inList=new Set(stockShops().map(s=>s.key));
+  const cands=myShops.filter(s=>!inList.has(shopKey(s)));
+  $('dlgbody').onclick=null;
+  $('dlgbody').innerHTML=`<b style="font-size:18px">Add a stock shop</b><p class="mut" style="margin:4px 0 10px">Pick a workshop you keep stock at.</p><input id="as-f" placeholder="Filter shops"><div id="as-l" style="max-height:50vh;overflow:auto"></div><p class="mut" style="margin:10px 0">Not listed? Add it first with ＋ New shop in Quick add${SET.app_mode==='rep'?', or search for it on your Round':''}.</p><button class="g" id="as-x" style="width:100%">Close</button>`;
+  $('dlg').showModal();$('as-x').onclick=()=>$('dlg').close();
+  const draw=()=>{const q=$('as-f').value.trim().toLowerCase();$('as-l').innerHTML=cands.filter(s=>!q||s.name.toLowerCase().includes(q)).map(s=>`<button class="strow" data-k="${esc(shopKey(s))}"><span class="stn"><b>${esc(s.name)}</b>${s.address?`<small>${esc(s.address)}</small>`:''}</span><span class="mut">＋</span></button>`).join('')||'<p class="mut">No other shops.</p>'};
+  $('as-f').oninput=draw;draw();
+  $('as-l').onclick=async e=>{
+    const b=e.target.closest('button');if(!b)return;const s=cands.find(x=>shopKey(x)===b.dataset.k);if(!s)return;
+    b.disabled=true;if(!await setStocked(b.dataset.k,true)){b.disabled=false;return}
+    $('dlg').close();renderStockShops();openStockFor(b.dataset.k,s.name);setTimeout(()=>$('stnew').focus(),150);
+  };
+};
 function openStockFor(key,name){
   stSel={key,name:name||(stock.find(i=>i.shop_key===key)||{}).shop_name||'Shop'};
   if(tab!=='stock')setTab('stock');else renderStock();
@@ -1004,8 +1112,17 @@ function openStockFor(key,name){
 $('stclose').onclick=()=>{stSel=null;renderStock()};
 $('stsort').onchange=()=>{stSort=$('stsort').value;try{localStorage.setItem('dlstsort',stSort)}catch(e){}renderStock()};
 $('stshop').onclick=()=>{if(stSel)openShop(stSel.key,stSel.name)};
+$('ststop').onclick=async()=>{
+  if(!stSel)return;const key=stSel.key,its=stock.filter(i=>i.shop_key===key);
+  if(!confirm(its.length?`Stop stocking ${stSel.name}? Its ${its.length} item${its.length>1?'s':''} will be deleted for everyone in the branch.`:`Take ${stSel.name} off the stock shops list?`))return;
+  if(its.length){const r=await sb.from('stock_items').delete().eq('shop_key',key);if(r.error)return toast(isNet(r.error)?'No signal. Try again.':r.error.message)}
+  stock=stock.filter(i=>i.shop_key!==key);saveStockL();
+  await setStocked(key,false);
+  stSel=null;renderStock();renderStockShops();renderStops();toast('Removed from stock shops.');
+};
 function renderStock(){
   const card=$('stcard');if(!card)return;
+  renderStockShops();
   if(!stSel){card.classList.add('hide');return}
   card.classList.remove('hide');$('stname').textContent=stSel.name;
   const isLow=i=>Number(i.have)<Number(i.target),when=i=>i.created_at?new Date(i.created_at).getTime():9e15;
@@ -1051,7 +1168,7 @@ $('stadd').onclick=async()=>{
   const r=await sb.from('stock_items').insert({shop_key:stSel.key,shop_name:stSel.name,item,target,have}).select().single();
   b.disabled=false;
   if(r.error)return toast(isNet(r.error)?'No signal. Try again when you’re back online.':r.error.message);
-  stock.push(r.data);saveStockL();$('stnew').value='';$('sttgt').value='';$('sthave').value='';$('stnew').focus();
+  stock.push(r.data);saveStockL();if(!myShops.some(s=>shopKey(s)===stSel.key&&s.stocked))setStocked(stSel.key,true);$('stnew').value='';$('sttgt').value='';$('sthave').value='';$('stnew').focus();
   renderStock();renderStockShops();renderStops();
 };
 function editStock(i){
@@ -1340,7 +1457,7 @@ function renderRoundChips(){
   const el=$('rdchips');if(!el)return;const q=($('rdfilter').value||'').trim().toLowerCase();
   const inDay=new Set(dayList(rdDay).map(x=>x.shop_key));
   const list=myShops.filter(s=>(!q||s.name.toLowerCase().includes(q))&&!inDay.has(shopKey(s)));
-  el.innerHTML=list.map(s=>`<button class="g s" data-rsh="${s.id}">+ ${esc(s.name)}</button>`).join('')||`<span class="mut">${myShops.length?'No more shops to add.':'Shops you search for are saved here.'}</span>`;
+  el.innerHTML=list.length?'<div class="tiles">'+list.slice(0,q?60:200).map(s=>`<button class="tile" data-rsh="${s.id}"><span class="tn">＋ ${esc(s.name)}</span></button>`).join('')+'</div>':`<p class="mut">${myShops.length?'No more shops to add.':'Shops you search for are saved here.'}</p>`;
 }
 $('rdfilter').oninput=renderRoundChips;
 $('rddays').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.wk){rdWeek+=Number(b.dataset.wk);renderRound();return}if(!b.dataset.wd)return;rdDay=Number(b.dataset.wd);renderRound()};

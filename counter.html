@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Counter · logthat</title>
 <link rel="icon" href="favicon.ico" sizes="any">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 <link rel="stylesheet" href="counter.css?v=7">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 </head>
@@ -88,7 +88,7 @@
       <div class="card">
         <b>Shops</b>
         <input id="sfilter" placeholder="Filter shops" style="margin:10px 0">
-        <label class="mut" style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="lowonly" style="width:auto;margin:0"> Only shops low on stock</label>
+        <select id="sview" style="margin-bottom:8px"><option value="stock">Shops we stock</option><option value="low">Low on stock</option><option value="all">All shops</option></select>
         <div id="slist"></div>
       </div>
       <div class="card" id="spanel"><p class="mut">Pick a shop to see its stock, deliveries and returns.</p></div>

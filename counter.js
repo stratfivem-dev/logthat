@@ -178,7 +178,7 @@ function renderMap() {
 /* ---------- send a delivery ---------- */
 async function loadShops() {
   const r = await sb.from('shops').select('*').order('name'); if (r.error) return;
-  const seen = new Map(); (r.data || []).forEach((x) => { if (!seen.has(x.key)) seen.set(x.key, x); });
+  const seen = new Map(), stk = new Set((r.data || []).filter((x) => x.stocked).map((x) => x.key)); (r.data || []).forEach((x) => { if (!seen.has(x.key)) seen.set(x.key, { ...x, stocked: stk.has(x.key) }); });
   shops = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name)); renderChips();
 }
 function renderChips() {
@@ -331,15 +331,15 @@ const nf = (n) => String(Math.round(Number(n) * 100) / 100);
 const lowOf = (key) => stock.filter((i) => i.shop_key === key && Number(i.have) < Number(i.target));
 async function loadStock() { const r = await sb.from('stock_items').select('*').order('created_at'); if (!r.error) stock = r.data || []; }
 function renderShopList() {
-  const m = new Map(); shops.forEach((s) => m.set(s.key, { key: s.key, name: s.name, place_id: s.place_id }));
+  const m = new Map(); shops.forEach((s) => m.set(s.key, { key: s.key, name: s.name, place_id: s.place_id, stocked: s.stocked }));
   stock.forEach((i) => { if (!m.has(i.shop_key)) m.set(i.shop_key, { key: i.shop_key, name: i.shop_name }); });
-  const q = ($('sfilter').value || '').trim().toLowerCase(), lo = $('lowonly').checked;
+  const q = ($('sfilter').value || '').trim().toLowerCase(), sv = $('sview').value;
   const list = [...m.values()].map((s) => ({ ...s, low: lowOf(s.key).length, n: stock.filter((i) => i.shop_key === s.key).length }))
-    .filter((s) => (!q || s.name.toLowerCase().includes(q)) && (!lo || s.low)).sort((a, b) => b.low - a.low || a.name.localeCompare(b.name));
+    .filter((s) => (!q || s.name.toLowerCase().includes(q)) && (sv === 'all' || (sv === 'low' ? s.low : s.stocked || s.n))).sort((a, b) => b.low - a.low || a.name.localeCompare(b.name));
   G.slist = new Map(list.map((s) => [s.key, s]));
-  $('slist').innerHTML = list.map((s) => `<button class="srow2${selShop && selShop.key === s.key ? ' on' : ''}" data-k="${esc(s.key)}"><span>${esc(s.name)}</span>${s.low ? `<span class="need">${s.low} low</span>` : s.n ? `<span class="mut">${s.n} items</span>` : ''}</button>`).join('') || '<p class="mut">No shops.</p>';
+  $('slist').innerHTML = list.map((s) => `<button class="srow2${selShop && selShop.key === s.key ? ' on' : ''}" data-k="${esc(s.key)}"><span>${esc(s.name)}</span>${s.low ? `<span class="need">${s.low} low</span>` : s.n ? `<span class="mut">${s.n} items</span>` : ''}</button>`).join('') || `<p class="mut">${$('sview').value === 'stock' ? 'No stock shops yet. They’re set up in the app’s Stock tab.' : 'No shops.'}</p>`;
 }
-$('sfilter').oninput = renderShopList; $('lowonly').onchange = renderShopList;
+$('sfilter').oninput = renderShopList; $('sview').onchange = renderShopList;
 $('slist').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; selShop = G.slist.get(b.dataset.k); renderShopList(); openShop(); };
 async function openShop() {
   const s = selShop; if (!s) return;

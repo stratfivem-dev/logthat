@@ -24,8 +24,11 @@
   function range(kind, a, b) {
     const t = new Date(); t.setHours(0, 0, 0, 0);
     const d = (x) => dstr(x), add = (x, n) => { const y = new Date(x); y.setDate(y.getDate() + n); return y; };
+    const mon = add(t, -((t.getDay() + 6) % 7));
+    if (kind === 'week') return { from: d(mon), to: d(add(mon, 6)) };
+    if (kind === 'lastweek') return { from: d(add(mon, -7)), to: d(add(mon, -1)) };
     if (kind === '7') return { from: d(add(t, -6)), to: d(t) };
-    if (kind === 'month') return { from: d(new Date(t.getFullYear(), t.getMonth(), 1)), to: d(t) };
+    if (kind === 'month') return { from: d(new Date(t.getFullYear(), t.getMonth(), 1)), to: d(new Date(t.getFullYear(), t.getMonth() + 1, 0)) };
     if (kind === 'lastmonth') return { from: d(new Date(t.getFullYear(), t.getMonth() - 1, 1)), to: d(new Date(t.getFullYear(), t.getMonth(), 0)) };
     if (kind === '90') return { from: d(add(t, -89)), to: d(t) };
     if (kind === 'custom' && a && b) return a <= b ? { from: a, to: b } : { from: b, to: a };
@@ -111,7 +114,7 @@
       const wk = new Map();
       A.days.forEach((k) => { const d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); const w = dstr(d); wk.set(w, (wk.get(w) || 0) + A.per[k]); });
       dayItems = [...wk.entries()].map(([w, v]) => ({ label: 'Week of ' + fd(w), short: new Date(w + 'T12:00:00').getDate() + '/' + (new Date(w + 'T12:00:00').getMonth() + 1), value: v, tip: v + ' delivered' }));
-    } else dayItems = A.days.map((k) => { const d = new Date(k + 'T12:00:00'), we = d.getDay() === 0 || d.getDay() === 6; return { label: fd(k), short: String(d.getDate()), value: A.per[k], dim: we && !A.per[k], tip: A.per[k] + ' delivered' + (A.kmDay[k] ? ' · ' + num(A.kmDay[k]) + ' km' : '') }; });
+    } else { const today = dstr(Date.now()); dayItems = A.days.map((k) => { const d = new Date(k + 'T12:00:00'); return { label: fd(k), short: String(d.getDate()), value: A.per[k], tip: k > today ? 'Still to come' : A.per[k] + ' delivered' + (A.kmDay[k] ? ' · ' + num(A.kmDay[k]) + ' km' : '') }; }); }
     const avg = A.worked ? A.ok / A.worked : 0;
     const hourItems = Object.entries(A.hours).map(([h, v]) => ({ label: (h % 12 || 12) + (h < 12 ? 'am' : 'pm') + (h == 6 ? ' or earlier' : h == 18 ? ' or later' : ''), short: String(h % 12 || 12), value: v, tip: v + ' delivered' }));
     const wdItems = WD.map((n, i) => ({ label: n, short: n.slice(0, 2), value: A.wdDays[i] ? A.wd[i] / A.wdDays[i] : 0, tip: (A.wdDays[i] ? num(A.wd[i] / A.wdDays[i]) : 0) + ' a day on average (' + A.wd[i] + ' over ' + A.wdDays[i] + ' ' + n + (A.wdDays[i] === 1 ? '' : 's') + ')' })).filter((x, i) => i < 5 || A.wd[i]);
@@ -145,7 +148,14 @@
   }
 
   // Range picker HTML (select + two dates for custom)
-  const picker = (id) => `<div class="row cpick" style="flex-wrap:wrap;gap:8px"><select id="${id}-r" style="width:auto;margin:0"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="month">This month</option><option value="lastmonth">Last month</option><option value="90">Last 90 days</option><option value="custom">Pick dates…</option></select><span id="${id}-c" class="row hide" style="gap:6px"><input type="date" id="${id}-a" style="width:auto;margin:0"><span class="mut">to</span><input type="date" id="${id}-b" style="width:auto;margin:0"></span></div>`;
+  const picker = (id) => {
+    let last = 'month'; try { last = localStorage.getItem('crange-' + id) || 'month'; } catch (e) {}
+    const o = [['month', 'This month'], ['lastmonth', 'Last month'], ['week', 'This week'], ['lastweek', 'Last week'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['custom', 'Pick dates…']];
+    setTimeout(() => { const s = document.getElementById(id + '-r'); if (s) s.addEventListener('change', () => { try { localStorage.setItem('crange-' + id, s.value); } catch (e) {} }); }, 0);
+    return `<div class="row cpick" style="flex-wrap:wrap;gap:8px;align-items:center"><select id="${id}-r" style="width:auto;margin:0">${o.map(([v, l]) => `<option value="${v}" ${v === last ? 'selected' : ''}>${l}</option>`).join('')}</select><span id="${id}-c" class="row ${last === 'custom' ? '' : 'hide'}" style="gap:6px"><input type="date" id="${id}-a" style="width:auto;margin:0"><span class="mut">to</span><input type="date" id="${id}-b" style="width:auto;margin:0"></span><span class="mut" id="${id}-l"></span></div>`;
+  };
+  // "1 – 31 Dec 2026" under the picker so the period is always clear
+  const label = (R) => { const f = (k, o) => new Date(k + 'T12:00:00').toLocaleDateString('en-NZ', o); const a = new Date(R.from + 'T12:00:00'), b = new Date(R.to + 'T12:00:00'); return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() ? `${a.getDate()} – ${f(R.to, { day: 'numeric', month: 'short', year: 'numeric' })}` : `${f(R.from, { day: 'numeric', month: 'short' })} – ${f(R.to, { day: 'numeric', month: 'short', year: 'numeric' })}`; };
 
-  window.LTCharts = { aggregate, render, range, picker, area, catColor, bars, columns };
+  window.LTCharts = { aggregate, render, range, picker, label, area, catColor, bars, columns };
 })();

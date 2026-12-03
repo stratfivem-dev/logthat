@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <main>
@@ -23,7 +23,7 @@
   </div>
 
   <div id="app" class="hide">
-    <div class="top"><h1>Delivery Log</h1><span class="mut" id="pend"></span><button class="g s hide" id="admbtn">Admin</button><button class="g s" id="notesbtn">📝 Notes</button><button class="g s" id="setbtn">Settings</button></div>
+    <div class="top"><h1>Delivery Log</h1><span class="mut" id="pend"></span><button class="g s hide" id="admbtn">Admin</button><a class="btn g s hide" id="ctrbtn" href="/counter">Counter</a><button class="g s" id="notesbtn">📝 Notes</button><button class="g s" id="setbtn">Settings</button></div>
 
     <div id="keybox" class="card hide">
       <b>Add your Google Maps key</b>
@@ -152,7 +152,7 @@
 <dialog id="dlg"><div id="dlgbody"></div></dialog>
 <div class="toast" id="toast"></div>
 
-<script src="charts.js?v=1"></script>
+<script src="charts.js?v=2"></script>
 <script>
 // Came from an emailed 'set your password' link?
 const AUTHLINK=/type=(recovery|invite|signup|magiclink)/.test(location.hash);
@@ -227,8 +227,22 @@ async function boot(){
   else{$('login').classList.remove('hide');if(AUTHLINK)toast('That link has expired or was already used. Ask for a new one.',10000)}
 }
 $('loginBtn').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});if(error)toast(error.message);else{$('login').classList.add('hide');start()}};
+// Counter-only accounts use the counter page. Anyone who also drives / reps / manages, or is an admin, gets the app.
+async function counterOnly(){
+  try{
+    const uid=await myId();if(!uid)return false;
+    const [m,l]=await Promise.all([sb.from('members').select('role').eq('user_id',uid),sb.rpc('my_admin_level')]);
+    const roles=(m.data||[]).map(x=>x.role);
+    return !m.error&&roles.length>0&&roles.every(x=>x==='counter')&&!(l&&(l.data==='super'||l.data==='company'));
+  }catch(e){return false}
+}
 async function start(){
+  if(new URLSearchParams(location.search).get('app')!=='1'&&await counterOnly()){location.replace('/counter');return}
+  if(location.search.includes('app=1'))history.replaceState(null,'',location.pathname+location.hash);
   $('app').classList.remove('hide');$('nav').classList.remove('hide');updPend();applyMode();checkAdmin();renderShops();loadShops();loadUsage();loadSettings();listen();loadStock();loadNotes();loadRound();
+  G.lastToday=dstr(Date.now());
+  const rollDay=()=>{const t=dstr(Date.now());if(t===G.lastToday)return;if(day===G.lastToday){day=t;document.querySelectorAll('.dayin').forEach(x=>x.value=t);renderRet();loadLogs()}G.lastToday=t};
+  setInterval(rollDay,60000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')rollDay()});
   document.querySelectorAll('.dayin').forEach(i=>{i.value=day;i.onchange=()=>{day=i.value;document.querySelectorAll('.dayin').forEach(x=>x.value=day);loadLogs()}});
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   window.addEventListener('online',()=>{flush();syncNotes()});setInterval(flush,30000);
@@ -319,14 +333,14 @@ async function pushDelivery(it){
       else it.photoErr=(up.error&&up.error.message)||'unknown error';
     }
     const r=await sb.from('pickups').upsert(pr,{onConflict:'id'});if(r.error)throw r.error;
-    await teamsPing('pickup',pr);return;
+    await teamsPing('pickup',pr);notifyCounter('return',pr.id);return;
   }
   const row={...it.row};
   let ins=await sb.from('deliveries').upsert(row,{onConflict:'id'});
   if(ins.error&&/refs|ref_text/.test(ins.error.message)){delete row.refs;delete row.ref_text;ins=await sb.from('deliveries').upsert(row,{onConflict:'id'})}
   if(ins.error)throw ins.error;
   if(it.stopId)await sb.from('plan_stops').update({done:true,psi:row.psi,status:row.status||'delivered',reason:row.reason||null}).eq('id',it.stopId);
-  await teamsPing(row.status==='failed'?'failed':'delivered',row,it.progress);
+  await teamsPing(row.status==='failed'?'failed':'delivered',row,it.progress);notifyCounter('delivery',row.id);
 }
 async function flush(){
   if(!queue.length||flushing||!navigator.onLine)return;flushing=true;let n=0;
@@ -590,6 +604,8 @@ async function loadSettings(){
   if(r.data){SET={...SET,...fixNulls({...r.data})};try{localStorage.setItem('dlset',JSON.stringify(SET))}catch(e){}}
   applySettings();
 }
+// Tell the counter's devices (push notifications). Fire and forget.
+function notifyCounter(kind,id){try{if(id)sb.functions.invoke('push',{body:{action:'notify',kind,id}}).catch(()=>{})}catch(e){}}
 async function teamsPing(type,row,progress){
   try{
     if(!(SET.teams_on&&SET.teams_webhook))return;
@@ -607,7 +623,7 @@ $('sendlist').onclick=async()=>{
   await Promise.all(todo.map(s=>syncStop(s.id)));
   const list=todo.map(s=>{const psi=parsePsi(((drafts[s.id]||{}).psi||[]).join('.')||(s.psi||[]).join('.'));return{shop_name:s.shop_name,address:s.address,psi,refs:refsRow(s.id,psi).refs}});
   let ok=false;
-  try{const r=await sb.from('run_events').insert({kind:'confirm',stops:list.length,psis:list.reduce((a,x)=>a+x.psi.length,0),detail:list});ok=!r.error;if(r.error&&!/run_events/.test(r.error.message))toast(r.error.message)}catch(e){}
+  try{const r=await sb.from('run_events').insert({kind:'confirm',stops:list.length,psis:list.reduce((a,x)=>a+x.psi.length,0),detail:list}).select('id').single();ok=!r.error;if(ok)notifyCounter('run',r.data.id);else if(!/run_events/.test(r.error.message))toast(r.error.message)}catch(e){}
   let teams='';
   if(SET.teams_on&&SET.teams_webhook&&SET.teams_list){const r=await sb.functions.invoke('teams-notify',{body:{type:'list',stops:list}});teams=r.error||(r.data&&r.data.error)?' Teams message failed.':' Posted to Teams.'}
   b.disabled=false;
@@ -1664,6 +1680,7 @@ const ROLE_L={driver:'Driver',rep:'Sales rep',counter:'Counter',manager:'Branch 
 async function checkAdmin(){
   try{const r=await sb.rpc('my_admin_level');admLevel=r.error?null:r.data}catch(e){admLevel=null}
   $('admbtn').classList.toggle('hide',!admLevel);
+  try{const {data}=await sb.from('members').select('role').eq('user_id',ME||await myId());$('ctrbtn').classList.toggle('hide',!(data||[]).some(x=>x.role==='counter'||x.role==='manager'));if(admLevel&&location.hash==='#admin'){history.replaceState(null,'',location.pathname);setTab('admin')}}catch(e){}
 }
 async function adm(action,body){
   const {data,error}=await sb.functions.invoke('admin',{body:{action,...(body||{})}});
@@ -1836,6 +1853,7 @@ document.querySelector('#v-log .seg').onclick=e=>{const b=e.target.closest('butt
 ['lc-r','lc-a','lc-b'].forEach(id=>$(id).addEventListener('change',()=>{$('lc-c').classList.toggle('hide',$('lc-r').value!=='custom');loadCharts()}));
 async function loadCharts(){
   const R=LTCharts.range($('lc-r').value,$('lc-a').value,$('lc-b').value),uid=ME||await myId();if(!uid)return;
+  $('lc-l').textContent=LTCharts.label(R);
   if($('lc-r').value==='custom'&&!($('lc-a').value&&$('lc-b').value)){$('lc-a').value=$('lc-a').value||R.from;$('lc-b').value=$('lc-b').value||R.to}
   const a=new Date(R.from+'T00:00:00').toISOString(),b=new Date(new Date(R.to+'T00:00:00').getTime()+864e5).toISOString();
   $('lc-body').style.opacity=.5;

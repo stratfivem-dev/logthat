@@ -55,8 +55,13 @@ async function start() {
   $('teamname').textContent = teams.length < 2 ? teams[0].name : '';
   $('team').onchange = () => { TEAM = $('team').value; localStorage.setItem('cteam', TEAM); $('teamname').textContent = ''; loadTeam(); };
   $('app').classList.remove('hide');
-  $('day').value = day; $('day').onchange = () => { day = $('day').value || dstr(Date.now()); loadBoard(); };
+  $('day').value = day; $('day').onchange = () => { day = $('day').value || dstr(Date.now()); G.lastToday = dstr(Date.now()); loadBoard(); };
+  // Left open overnight? Move to the new day, unless someone is looking at a different date on purpose.
+  G.lastToday = dstr(Date.now());
+  const rollDay = () => { const t = dstr(Date.now()); if (t === G.lastToday) return; if (day === G.lastToday) { day = t; $('day').value = t; loadBoard(); if (view === 'stats') loadStats(); if (view === 'charts') loadCharts(); } G.lastToday = t; };
+  setInterval(rollDay, 60000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') rollDay(); });
   await loadTeam();
+  loadCounterSettings();
   const again = () => { clearTimeout(timer); timer = setTimeout(() => { loadBoard(); if (view === 'stats') loadStats(); }, 600); };
   sb.channel('board')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'plan_stops' }, again)
@@ -395,6 +400,7 @@ $('chpick').innerHTML = LTCharts.picker('ch');
 async function loadCharts() {
   if (!drivers.length) { $('chbody').innerHTML = '<div class="card"><p class="mut">No drivers in this branch yet.</p></div>'; return; }
   const R = LTCharts.range($('ch-r').value, $('ch-a').value, $('ch-b').value);
+  $('ch-l').textContent = LTCharts.label(R);
   const who = $('chdrv').value ? [$('chdrv').value] : ids();
   const a = new Date(R.from + 'T00:00:00').toISOString(), b = new Date(new Date(R.to + 'T00:00:00').getTime() + 864e5).toISOString();
   $('chbody').style.opacity = .5;
@@ -411,12 +417,39 @@ async function loadCharts() {
   LTCharts.render($('chbody'), A, { byDriver });
 }
 
-/* ---------- desktop notifications ---------- */
-// Shown while this page is open (it can be in the background or minimised). Each person picks which ones they want.
+/* ---------- notifications ---------- */
+// Real push notifications: they pop up on this computer (or phone) even when the counter page is closed.
+// Falls back to pop-ups while the page is open if the browser can't do push.
 let NOTE = { on: false, delivery: true, failed: true, ret: true, run: true };
 try { NOTE = { ...NOTE, ...JSON.parse(localStorage.getItem('cnotify') || '{}') }; } catch (e) {}
 const saveNote = () => { try { localStorage.setItem('cnotify', JSON.stringify(NOTE)); } catch (e) {} };
-function bellLabel() { const b = $('bell'); if (b) { b.textContent = NOTE.on && window.Notification && Notification.permission === 'granted' ? '🔔 On' : '🔕 Notifications'; b.classList.toggle('on', NOTE.on); } }
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && window.Notification;
+let SWR = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(async (r) => { SWR = r; try { G.push = !!(await r.pushManager.getSubscription()); } catch (e) {} bellLabel(); }).catch(() => {});
+const prefsOut = () => ({ delivery: NOTE.delivery, failed: NOTE.failed, ret: NOTE.ret, run: NOTE.run });
+const u8 = (s) => { const p = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4); return Uint8Array.from(atob(p), (c) => c.charCodeAt(0)); };
+async function pushCall(body) {
+  const { data, error } = await sb.functions.invoke('push', { body });
+  if (error) { let m = error.message; try { const t = await error.context.json(); m = t.error || m; } catch (x) {} throw new Error(m); }
+  if (data && data.error) throw new Error(data.error);
+  return data;
+}
+async function pushOn() {
+  if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error('Notifications weren’t allowed. Allow them for this site in the browser, then try again.');
+  const reg = SWR || (await navigator.serviceWorker.ready);
+  const { key } = await pushCall({ action: 'key' });
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key) });
+  await pushCall({ action: 'subscribe', sub: sub.toJSON(), prefs: prefsOut(), label: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '' });
+  G.push = true;
+}
+async function pushOff() {
+  const reg = SWR || (await navigator.serviceWorker.ready);
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) { try { await pushCall({ action: 'unsubscribe', endpoint: sub.endpoint }); } catch (e) {} await sub.unsubscribe(); }
+  G.push = false;
+}
+function bellLabel() { const b = $('bell'); if (!b) return; const on = canPush() ? G.push : NOTE.on && window.Notification && Notification.permission === 'granted'; b.textContent = '⚙ Settings' + (on ? ' · 🔔' : ''); b.title = on ? 'Notifications are on' : 'Notifications are off'; }
 function alertFor(kind, row) {
   if (!row || !ids().includes(row.user_id)) return;
   const who = nameOf(row.user_id);
@@ -428,26 +461,91 @@ function alertFor(kind, row) {
   else if (kind === 'run') { if (!NOTE.run) return; title = '🚚 ' + who + ' confirmed the run'; body = (row.stops || 0) + ' stop' + (row.stops === 1 ? '' : 's') + ', ' + (row.psis || 0) + ' PSI' + (row.psis === 1 ? '' : 's') + (Array.isArray(row.detail) ? ': ' + row.detail.map((x) => x.shop_name).join(', ') : ''); }
   else return;
   if (document.visibilityState === 'visible') toast(title + ' · ' + body, 7000);
+  if (G.push) return; // the push notification already pops up
   if (!NOTE.on || !window.Notification || Notification.permission !== 'granted') return;
   try { const n = new Notification(title, { body, icon: 'icon-192.png', tag: kind + ':' + (row.id || Date.now()) }); n.onclick = () => { window.focus(); n.close(); }; } catch (e) {}
 }
-function openBell() {
-  const perm = window.Notification ? Notification.permission : 'unsupported';
-  const sw = (k, l) => `<label class="ln" style="cursor:pointer"><span>${l}</span><input type="checkbox" data-nk="${k}" ${NOTE[k] ? 'checked' : ''} style="width:20px;height:20px;margin:0"></label>`;
-  $('dlgbody').innerHTML = `<b style="font-size:18px">Notifications</b><p class="mut" style="margin:4px 0 12px">Pop-ups on this computer while the counter page is open, even in the background. Each computer chooses its own.</p>
-    ${perm === 'unsupported' ? '<p class="bad">This browser can’t show notifications.</p>' : perm === 'denied' ? '<p class="bad">Notifications are blocked for this site. Click the 🔒 next to the web address, allow Notifications, then reload.</p>' : ''}
-    ${sw('on', '<b>Notifications on</b>')}${sw('delivery', '✓ Each delivery')}${sw('failed', '⚠️ Not delivered')}${sw('ret', '↩ Returns picked up')}${sw('run', '🚚 Run confirmed')}
-    <div class="row" style="margin-top:12px"><button id="nt-test" class="g" style="flex:1">Send a test</button><button id="nt-x" style="flex:1">Done</button></div>`;
-  $('dlg').showModal();
-  $('dlgbody').querySelectorAll('[data-nk]').forEach((x) => (x.onchange = async () => {
-    NOTE[x.dataset.nk] = x.checked;
-    if (x.dataset.nk === 'on' && x.checked && window.Notification && Notification.permission !== 'granted') {
-      const p = await Notification.requestPermission();
-      if (p !== 'granted') { NOTE.on = false; x.checked = false; toast('Notifications weren’t allowed. Allow them for this site in the browser, then try again.', 8000); }
-    }
-    saveNote(); bellLabel();
-  }));
-  $('nt-test').onclick = () => { if (!(NOTE.on && window.Notification && Notification.permission === 'granted')) return toast('Turn notifications on first.'); new Notification('🚚 Test from logthat', { body: 'Notifications are working on this computer.', icon: 'icon-192.png' }); };
-  $('nt-x').onclick = () => $('dlg').close();
+/* ---------- counter settings ---------- */
+let CSET = null, CLEVEL = null;
+const ACC = [['blue', 'Blue'], ['teal', 'Teal'], ['green', 'Green'], ['purple', 'Purple'], ['orange', 'Orange'], ['red', 'Red'], ['grey', 'Grey']];
+function applyLook(P) {
+  P = P || {}; const h = document.documentElement, b = document.body;
+  if (P.theme === 'light' || P.theme === 'dark') h.dataset.theme = P.theme; else delete h.dataset.theme;
+  h.dataset.accent = P.accent && P.accent !== 'blue' ? P.accent : '';
+  b.classList.toggle('ts-l', P.size === 'l'); b.classList.toggle('ts-xl', P.size === 'xl');
 }
-(() => { const b = document.createElement('button'); b.className = 'g s'; b.id = 'bell'; b.onclick = openBell; const pr = $('print'); pr.parentNode.insertBefore(b, pr); bellLabel(); })();
+try { applyLook(JSON.parse(localStorage.getItem('clook') || 'null')); } catch (e) {}
+async function loadCounterSettings() {
+  try {
+    const [r, l] = await Promise.all([sb.from('settings').select('display_name,prefs').eq('user_id', ME.id).maybeSingle(), sb.rpc('my_admin_level')]);
+    CSET = r.data || { display_name: '', prefs: {} }; CLEVEL = l && l.data;
+    const look = (CSET.prefs || {}).counter || {};
+    applyLook(look); try { localStorage.setItem('clook', JSON.stringify(look)); } catch (e) {}
+    if (look.view && look.view !== view && !G.viewSet) { G.viewSet = true; const btn = document.querySelector(`.ctabs [data-v="${look.view}"]`); if (btn) btn.click(); }
+  } catch (e) {}
+}
+function openSettings() {
+  const perm = window.Notification ? Notification.permission : 'unsupported', push = canPush(), on = push ? !!G.push : NOTE.on;
+  const L = ((CSET && CSET.prefs) || {}).counter || {};
+  const opt = (v, l, sel) => `<option value="${v}" ${sel ? 'selected' : ''}>${l}</option>`;
+  const sw = (k, l, v) => `<label class="ln" style="cursor:pointer"><span>${l}</span><input type="checkbox" data-nk="${k}" ${v ? 'checked' : ''} style="width:20px;height:20px;margin:0"></label>`;
+  const me = members.find((x) => x.user_id === ME.id) || {};
+  const both = CLEVEL === 'super' || CLEVEL === 'company' || ALLM.some((x) => x.user_id === ME.id && x.role !== 'counter');
+  $('dlgbody').innerHTML = `<div class="row sp"><b style="font-size:19px">Settings</b><button class="g s" id="cs-x">Close</button></div>
+    <div class="sec">Notifications</div>
+    <p class="mut" style="margin:0 0 4px;font-size:14px">${push ? 'Pop-ups on this device, even when the counter page is closed. Each computer or phone turns them on for itself.' : 'This browser can only show pop-ups while the counter page is open.'}</p>
+    ${perm === 'unsupported' ? '<p class="bad">This browser can’t show notifications.</p>' : perm === 'denied' ? '<p class="bad">Notifications are blocked for this site. Click the 🔒 next to the web address, allow Notifications, then reload.</p>' : ''}
+    ${sw('on', '<b>Notifications on</b>', on)}${sw('delivery', '✓ Each delivery', NOTE.delivery)}${sw('failed', '⚠️ Not delivered', NOTE.failed)}${sw('ret', '↩ Returns picked up', NOTE.ret)}${sw('run', '🚚 Run confirmed', NOTE.run)}
+    <button id="nt-test" class="g s" style="margin-top:8px">Send a test</button>
+    <div class="sec">You</div>
+    <label class="mut">Your name</label><input id="cs-name" value="${esc((CSET && CSET.display_name) || me.display_name || '')}" placeholder="Shown to your team">
+    <div class="sec">Look</div>
+    <div class="row" style="flex-wrap:wrap;gap:8px">
+      <select id="cs-theme" style="width:auto;margin:0">${opt('auto', 'Theme: match computer', !L.theme || L.theme === 'auto')}${opt('light', 'Light', L.theme === 'light')}${opt('dark', 'Dark', L.theme === 'dark')}</select>
+      <select id="cs-acc" style="width:auto;margin:0">${ACC.map(([k, l]) => opt(k, 'Colour: ' + l, (L.accent || 'blue') === k)).join('')}</select>
+      <select id="cs-size" style="width:auto;margin:0">${opt('n', 'Text: normal', !L.size || L.size === 'n')}${opt('l', 'Large', L.size === 'l')}${opt('xl', 'Extra large', L.size === 'xl')}</select>
+      <select id="cs-view" style="width:auto;margin:0">${opt('live', 'Open on: Live', !L.view || L.view === 'live')}${opt('stats', 'Stats', L.view === 'stats')}${opt('shops', 'Stock & shops', L.view === 'shops')}${opt('charts', 'Charts', L.view === 'charts')}</select>
+    </div>
+    <div class="sec">Account</div>
+    <div class="row" style="flex-wrap:wrap;gap:8px">
+      <button class="g s" id="cs-pw">Change password</button>
+      ${both ? '<a class="btn g s" href="/?app=1">Open the driver app</a>' : ''}
+      ${CLEVEL ? '<a class="btn g s" href="/?app=1#admin">Admin page</a>' : ''}
+      <button class="g s" id="cs-out">Sign out</button>
+    </div>
+    <button id="cs-save" style="width:100%;margin-top:16px">Save</button>`;
+  $('dlg').showModal();
+  $('cs-x').onclick = () => $('dlg').close();
+  ['cs-theme', 'cs-acc', 'cs-size'].forEach((id) => ($(id).onchange = () => applyLook({ theme: $('cs-theme').value, accent: $('cs-acc').value, size: $('cs-size').value })));
+  $('dlgbody').querySelectorAll('[data-nk]').forEach((x) => (x.onchange = async () => {
+    const k = x.dataset.nk; x.disabled = true;
+    try {
+      if (k === 'on') {
+        if (push) { x.checked ? await pushOn() : await pushOff(); }
+        else if (x.checked && Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error('Notifications weren’t allowed.');
+        NOTE.on = x.checked;
+      } else { NOTE[k] = x.checked; if (push && G.push) await pushOn(); }
+    } catch (e) { toast(e.message || 'Couldn’t change notifications.', 9000); if (k === 'on') x.checked = !x.checked; }
+    x.disabled = false; saveNote(); bellLabel();
+  }));
+  $('nt-test').onclick = async () => {
+    if (push) { if (!G.push) return toast('Turn notifications on first.'); try { const r = await pushCall({ action: 'test' }); toast(r.sent ? 'Test sent. It should pop up in a few seconds.' : 'No device signed up yet. Turn notifications off and on again.'); } catch (e) { toast(e.message, 9000); } return; }
+    if (!(NOTE.on && Notification.permission === 'granted')) return toast('Turn notifications on first.');
+    new Notification('🚚 Test from logthat', { body: 'Notifications are working on this computer.', icon: 'icon-192.png' });
+  };
+  $('cs-out').onclick = signOut;
+  $('cs-pw').onclick = () => {
+    $('dlgbody').innerHTML = `<b style="font-size:18px">Change password</b><p class="mut">At least 8 characters.</p><input id="pw1" type="password" placeholder="New password" autocomplete="new-password"><input id="pw2" type="password" placeholder="Type it again" autocomplete="new-password"><div class="row"><button id="pw-ok" style="flex:1">Save password</button><button class="g" id="pw-x">Cancel</button></div>`;
+    $('pw-x').onclick = () => $('dlg').close();
+    $('pw-ok').onclick = async () => { const a = $('pw1').value; if (a.length < 8) return toast('Use at least 8 characters.'); if (a !== $('pw2').value) return toast('The two passwords don’t match.'); const { error } = await sb.auth.updateUser({ password: a }); if (error) return toast(error.message, 9000); $('dlg').close(); toast('Password saved.'); };
+  };
+  $('cs-save').onclick = async () => {
+    const look = { theme: $('cs-theme').value, accent: $('cs-acc').value, size: $('cs-size').value, view: $('cs-view').value };
+    const prefs = { ...((CSET && CSET.prefs) || {}), counter: look }, name = $('cs-name').value.trim() || null;
+    const r = await sb.from('settings').upsert({ user_id: ME.id, display_name: name, prefs }, { onConflict: 'user_id' });
+    if (r.error) return toast(isNet(r.error) ? 'No signal. Not saved.' : r.error.message);
+    CSET = { ...(CSET || {}), display_name: name, prefs }; applyLook(look); try { localStorage.setItem('clook', JSON.stringify(look)); } catch (e) {}
+    $('dlg').close(); toast('Settings saved.');
+  };
+}
+(() => { const b = document.createElement('button'); b.className = 'g s'; b.id = 'bell'; b.onclick = openSettings; const pr = $('print'); pr.parentNode.insertBefore(b, pr); $('out').classList.add('hide'); bellLabel(); })();

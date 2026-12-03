@@ -279,3 +279,13 @@ button.tall{width:100%;margin-top:10px;border-radius:12px}
 .chip .chipt{min-height:28px;padding:0 2px;background:transparent;color:inherit;font:inherit;font-weight:600;border-radius:8px;gap:4px;white-space:nowrap}
 .chip .chipt em{font-style:normal;font-weight:700;color:var(--ink);background:var(--card);border-radius:6px;padding:1px 6px}
 .chip .chipt i{font-style:normal;font-weight:500;opacity:.55;font-size:12.5px}
+
+/* PSI rows (v2): one per line, PSI · O/N tag · remove */
+.chips{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.chip{display:flex;align-items:center;gap:6px;width:100%;padding:3px 3px 3px 12px;border-radius:12px;font-size:15px}
+.chip button{width:auto;min-height:0}
+.chip .chipt{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-start;gap:10px;min-height:38px;padding:0;background:transparent;color:var(--acc);font-weight:700;font-size:15px;text-align:left;white-space:nowrap;border-radius:8px}
+.chip .chipt em{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-style:normal;font-size:13px;font-weight:700;letter-spacing:.03em;color:var(--ink);background:var(--card);border-radius:8px;padding:4px 9px}
+.chip .chipt i{font-style:normal;font-size:13px;font-weight:600;color:var(--mut);opacity:1;border:1px dashed var(--line);border-radius:8px;padding:3px 9px}
+.chip [data-chipx]{flex:none;width:38px;min-height:38px;padding:0;border-radius:50%;background:transparent;color:var(--acc);font-size:14px}
+.chip [data-chipx]:active{background:var(--card)}

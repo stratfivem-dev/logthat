@@ -22,6 +22,10 @@ function parsePsi(str) {
 }
 const chipHtml = (v) => parsePsi(v).map((n, k) => `<span class="chip">PSI-${n}<button type="button" data-chipx="${k}" aria-label="Remove PSI-${n}">✕</button></span>`).join('');
 
+// Built-in roles (custom roles come from the roles table)
+const BUILTIN = { driver: { deliver: true, stock: true }, rep: { round: true, stock: true }, counter: { counter: true, stock: true }, manager: { deliver: true, counter: true, stock: true, manage_people: true } };
+const ROLEP = {};
+const permsOf = (m) => (m.role === 'custom' ? ROLEP[m.role_id] || {} : BUILTIN[m.role] || {});
 let ME = null, ALLM = [], MYT = [], TEAM = null, members = [], drivers = [], STOPS = [], DAYD = [], DAYP = [], KM = {};
 let shops = [], stock = [], picked = null, G = {}, day = dstr(Date.now()), view = 'live', timer = null, map = null, mk = [], iw = null, selShop = null;
 const color = (uid) => (drivers.find((d) => d.user_id === uid) || {}).color || '#888';
@@ -44,7 +48,9 @@ async function start() {
   const m = await sb.from('members').select('*');
   if (m.error) return toast(m.error.message);
   ALLM = m.data || [];
-  MYT = ALLM.filter((x) => x.user_id === ME.id && (x.role === 'counter' || x.role === 'manager')).map((x) => x.team_id);
+  // custom roles: what each one can do
+  try { const rl = await sb.from('roles').select('id,perms'); if (!rl.error) (rl.data || []).forEach((x) => (ROLEP[x.id] = x.perms || {})); } catch (e) {}
+  MYT = ALLM.filter((x) => x.user_id === ME.id && permsOf(x).counter).map((x) => x.team_id);
   if (!MYT.length) { $('noaccess').classList.remove('hide'); return; }
   const t = await sb.from('teams').select('id,name').in('id', MYT);
   const teams = t.data || MYT.map((id) => ({ id, name: 'Branch' }));
@@ -75,7 +81,7 @@ async function start() {
 async function loadTeam() {
   members = ALLM.filter((x) => x.team_id === TEAM);
   // Only people with the Driver role are drivers. Counter and manager accounts never show as a driver.
-  drivers = members.filter((x) => x.role === 'driver').map((x, i) => ({ ...x, color: LTCharts.catColor(i) }));
+  drivers = members.filter((x) => permsOf(x).deliver).map((x, i) => ({ ...x, color: LTCharts.catColor(i) }));
   $('chdrv').innerHTML = '<option value="">All drivers</option>' + drivers.map((x) => `<option value="${x.user_id}">${esc(x.display_name || 'Driver')}</option>`).join('');
   $('driver').innerHTML = drivers.map((x) => `<option value="${x.user_id}">${esc(nameOf(x.user_id))}</option>`).join('') || '<option value="">No drivers yet</option>';
   const last = localStorage.getItem('cdriver'); if (last && drivers.some((x) => x.user_id === last)) $('driver').value = last;
@@ -490,7 +496,7 @@ function openSettings() {
   const opt = (v, l, sel) => `<option value="${v}" ${sel ? 'selected' : ''}>${l}</option>`;
   const sw = (k, l, v) => `<label class="ln" style="cursor:pointer"><span>${l}</span><input type="checkbox" data-nk="${k}" ${v ? 'checked' : ''} style="width:20px;height:20px;margin:0"></label>`;
   const me = members.find((x) => x.user_id === ME.id) || {};
-  const both = CLEVEL === 'super' || CLEVEL === 'company' || ALLM.some((x) => x.user_id === ME.id && x.role !== 'counter');
+  const both = CLEVEL === 'super' || CLEVEL === 'company' || ALLM.some((x) => x.user_id === ME.id && (permsOf(x).deliver || permsOf(x).round));
   $('dlgbody').innerHTML = `<div class="row sp"><b style="font-size:19px">Settings</b><button class="g s" id="cs-x">Close</button></div>
     <div class="sec">Notifications</div>
     <p class="mut" style="margin:0 0 4px;font-size:14px">${push ? 'Pop-ups on this device, even when the counter page is closed. Each computer or phone turns them on for itself.' : 'This browser can only show pop-ups while the counter page is open.'}</p>

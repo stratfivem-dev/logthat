@@ -289,3 +289,19 @@ button.tall{width:100%;margin-top:10px;border-radius:12px}
 .chip .chipt i{font-style:normal;font-size:13px;font-weight:600;color:var(--mut);opacity:1;border:1px dashed var(--line);border-radius:8px;padding:3px 9px}
 .chip [data-chipx]{flex:none;width:38px;min-height:38px;padding:0;border-radius:50%;background:transparent;color:var(--acc);font-size:14px}
 .chip [data-chipx]:active{background:var(--card)}
+/* map runs */
+.tlrun{display:flex;align-items:center;gap:6px;margin:14px 0 2px;font-size:14.5px}
+.tlrun:first-child{margin-top:2px}
+.tlrun .dot,#mapruns .dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--dc);margin-right:2px}
+#mapruns:empty{display:none}
+/* top bar: title on its own line on phones so the buttons fit */
+.top{flex-wrap:wrap;row-gap:8px}
+.top>.btn,.top>button{flex:none}
+@media(max-width:560px){.top h1{flex-basis:100%}.top #pend{order:9}}
+
+/* title hidden (kept for screen readers); buttons sit on the right */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.top .grow{flex:1}
+@media(max-width:560px){.top .grow{display:none}.top{justify-content:flex-end}}
+/* people without "Edit stock" see stock but can't change it */
+.no-stock #staddshop,.no-stock #stitems [data-qm],.no-stock #stitems [data-qp],.no-stock #stitems [data-qe],.no-stock #stnew,.no-stock #sttgt,.no-stock #sthave,.no-stock #stadd,.no-stock #ststop,.no-stock #stfull{display:none!important}

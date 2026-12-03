@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
 <main>
@@ -23,7 +23,7 @@
   </div>
 
   <div id="app" class="hide">
-    <div class="top"><h1>Delivery Log</h1><span class="mut" id="pend"></span><button class="g s hide" id="admbtn">Admin</button><a class="btn g s hide" id="ctrbtn" href="/counter">Counter</a><button class="g s" id="notesbtn">📝 Notes</button><button class="g s" id="setbtn">Settings</button></div>
+    <div class="top"><h1 class="sr">Delivery Log</h1><span class="grow"></span><span class="mut" id="pend"></span><button class="g s hide" id="admbtn">Admin</button><a class="btn g s hide" id="ctrbtn" href="/counter">Counter</a><button class="g s" id="notesbtn">📝 Notes</button><button class="g s" id="setbtn">Settings</button></div>
 
     <div id="keybox" class="card hide">
       <b>Add your Google Maps key</b>
@@ -127,6 +127,7 @@
     <section id="v-map" class="hide">
       <div class="row sp" style="margin-bottom:8px"><span class="mut">Day</span><input class="dayin" type="date" style="width:auto;margin:0"></div>
       <div class="card mapsum" id="mapsum"></div>
+      <div id="mapruns" class="row" style="flex-wrap:wrap;gap:8px;margin:0 0 10px"></div>
       <div class="row maptg" style="flex-wrap:wrap;gap:8px;margin:0 0 10px"><label class="tabchk"><input type="checkbox" id="mroute" checked> Route line</label><label class="tabchk"><input type="checkbox" id="mtodo" checked> Still to deliver</label><label class="tabchk"><input type="checkbox" id="mbase" checked> Home base</label></div>
       <div id="map"></div>
       <p class="mut" id="mapnote"></p>
@@ -231,15 +232,17 @@ $('loginBtn').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({
 async function counterOnly(){
   try{
     const uid=await myId();if(!uid)return false;
-    const [m,l]=await Promise.all([sb.from('members').select('role').eq('user_id',uid),sb.rpc('my_admin_level')]);
+    const [m,l,pp]=await Promise.all([sb.from('members').select('role').eq('user_id',uid),sb.rpc('my_admin_level'),sb.rpc('my_perms')]);
+    if(l&&(l.data==='super'||l.data==='company'))return false;
+    if(pp&&!pp.error&&pp.data&&Object.keys(pp.data).length)return !!pp.data.counter&&!pp.data.deliver&&!pp.data.round;
     const roles=(m.data||[]).map(x=>x.role);
-    return !m.error&&roles.length>0&&roles.every(x=>x==='counter')&&!(l&&(l.data==='super'||l.data==='company'));
+    return !m.error&&roles.length>0&&roles.every(x=>x==='counter');
   }catch(e){return false}
 }
 async function start(){
   if(new URLSearchParams(location.search).get('app')!=='1'&&await counterOnly()){location.replace('/counter');return}
   if(location.search.includes('app=1'))history.replaceState(null,'',location.pathname+location.hash);
-  $('app').classList.remove('hide');$('nav').classList.remove('hide');updPend();applyMode();checkAdmin();renderShops();loadShops();loadUsage();loadSettings();listen();loadStock();loadNotes();loadRound();
+  $('app').classList.remove('hide');$('nav').classList.remove('hide');updPend();applyMode();applyStockPerm();loadPerms();checkAdmin();renderShops();loadShops();loadUsage();loadSettings();listen();loadStock();loadNotes();loadRound();
   G.lastToday=dstr(Date.now());
   const rollDay=()=>{const t=dstr(Date.now());if(t===G.lastToday)return;if(day===G.lastToday){day=t;document.querySelectorAll('.dayin').forEach(x=>x.value=t);renderRet();loadLogs()}G.lastToday=t};
   setInterval(rollDay,60000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')rollDay()});
@@ -267,9 +270,13 @@ async function loadStops(){
 }
 async function loadLogs(){
   const a=new Date(day+'T00:00:00'),b=new Date(a.getTime()+864e5);
-  const {data,error}=await sb.from('deliveries').select('*').gte('delivered_at',a.toISOString()).lt('delivered_at',b.toISOString()).order('delivered_at');
+  const uid=ME||await myId();if(!uid)return;
+  const [{data,error},ev]=await Promise.all([
+    sb.from('deliveries').select('*').eq('user_id',uid).gte('delivered_at',a.toISOString()).lt('delivered_at',b.toISOString()).order('delivered_at'),
+    sb.from('run_events').select('created_at').eq('user_id',uid).gte('created_at',a.toISOString()).lt('created_at',b.toISOString())]);
   if(error){if(!isNet(error))toast(error.message);return}
-  logs=data||[];await loadPickups(a,b);renderLog();renderPickups();renderMap();updKm();
+  G.dayConfirms=ev&&!ev.error?(ev.data||[]).map(x=>new Date(x.created_at).getTime()):[];
+  logs=data||[];await loadPickups(a,b,uid);renderLog();renderPickups();renderMap();updKm();
 }
 function groups(){
   const g={},add=(x,k)=>(g[k]=g[k]||{key:k,name:x.shop_name,address:x.address,lat:x.lat,lng:x.lng,items:[],picks:[]});
@@ -652,7 +659,7 @@ async function saveSettings(close){
   const hook=$('s-hook').value.trim();
   if(hook&&!okHook(hook)){toast('That doesn’t look like a Teams workflow address.',7000);return false}
   const {data:u}=await sb.auth.getUser();
-  const row={user_id:u.user.id,display_name:$('s-name').value.trim()||null,timezone:$('s-tz').value,email_on:$('s-eon').checked,email_to:$('s-eto').value.trim()||null,email_time:$('s-etime').value||'16:55',teams_on:$('s-ton').checked&&!!hook,teams_webhook:hook||null,teams_list:$('s-tl').checked,teams_delivered:$('s-td').checked,teams_pickups:$('s-tp').checked,teams_eod:$('s-teod').checked,weekly_on:$('s-weekly').checked,app_mode:$('s-mode').value,monthly_on:$('s-monthly').checked,teams_weekly:$('s-tweekly').checked,teams_monthly:$('s-tmonthly').checked,prefs:readPrefs()};
+  const row={user_id:u.user.id,display_name:$('s-name').value.trim()||null,timezone:$('s-tz').value,email_on:$('s-eon').checked,email_to:$('s-eto').value.trim()||null,email_time:$('s-etime').value||'16:55',teams_on:$('s-ton').checked&&!!hook,teams_webhook:hook||null,teams_list:$('s-tl').checked,teams_delivered:$('s-td').checked,teams_pickups:$('s-tp').checked,teams_eod:$('s-teod').checked,weekly_on:$('s-weekly').checked,app_mode:$('s-mode')?$('s-mode').value:SET.app_mode,monthly_on:$('s-monthly').checked,teams_weekly:$('s-tweekly').checked,teams_monthly:$('s-tmonthly').checked,prefs:readPrefs()};
   const bs=baseTmp||{name:SET.base_name||null,lat:SET.base_lat??null,lng:SET.base_lng??null};
   Object.assign(row,{base_name:bs.name||null,base_lat:bs.lat??null,base_lng:bs.lng??null,base_return:$('s-bret').checked});
   let r=await sb.from('settings').upsert(row,{onConflict:'user_id'});
@@ -687,7 +694,7 @@ function openSettings(){
   <div class="slabel">You</div><div class="sgroup">
    ${row('Name','Shown in Teams messages',`<input class="sin" id="s-name" value="${esc(SET.display_name)}" placeholder="Optional">`)}
    ${row('Password','',`<button class="g s" id="s-pw">Change</button>`)}
-   ${row('I use this app as','Sales reps get a weekly round instead of deliveries',`<select class="sin" id="s-mode">${opt('driver','Delivery driver',SET.app_mode!=='rep')}${opt('rep','Sales rep',SET.app_mode==='rep')}</select>`)}
+   ${hasPerms()?'':row('I use this app as','Sales reps get a weekly round instead of deliveries',`<select class="sin" id="s-mode">${opt('driver','Delivery driver',SET.app_mode!=='rep')}${opt('rep','Sales rep',SET.app_mode==='rep')}</select>`)}
    ${row('Time zone','For emails and Teams times',`<select class="sin" id="s-tz">${zones.map(z=>opt(z,z.replace('_',' '),z===SET.timezone)).join('')}</select>`)}
   </div>
   <div class="slabel">Look and layout</div><div class="sgroup">
@@ -899,7 +906,7 @@ async function scan(c,cls,id,btn){
 }
 $('pcam').onclick=()=>scan($('ppsis'),'pp',null,$('pcam'));
 // Map page: summary, numbered drops in order, route line, home base, still-to-do stops, timeline.
-let mline=null,mkBy={},mapRun=0;
+let mkBy={},mapRun=0;G.runSel='all';
 // Road-following route line: one Google request per day's set of drops, saved on the phone.
 let roadCache={};try{roadCache=JSON.parse(localStorage.getItem('dlroad')||'{}')||{}}catch(e){}
 async function roadPath(pts){
@@ -920,58 +927,97 @@ async function roadPath(pts){
   try{localStorage.setItem('dlroad',JSON.stringify(roadCache))}catch(e){roadCache={}}
   return out;
 }
-function mapVisits(){
-  const gs=groups().map(g=>{
-    const ts=[...g.items.map(l=>l.delivered_at),...g.picks.map(p=>p.picked_at)].map(t=>new Date(t).getTime());
-    const ok=g.items.filter(l=>l.status!=='failed').length,bad=g.items.length-ok;
-    return {...g,t:Math.min(...ts),ok,bad};
-  }).sort((a,b)=>a.t-b.t);
-  gs.forEach((g,i)=>g.n=i+1);
-  return gs;
+// A day is split into runs: a new run starts at each "Confirm run", or after a 35-minute gap between drops.
+const RUN_GAP=35*60000;
+function splitRuns(items,confirms){
+  const runs=[];let cur=[];
+  items.forEach(x=>{
+    const prev=cur[cur.length-1];
+    if(prev&&(x.t-prev.tEnd>=RUN_GAP||(confirms||[]).some(c=>c>prev.tEnd&&c<=x.t))){runs.push(cur);cur=[]}
+    cur.push(x);
+  });
+  if(cur.length)runs.push(cur);
+  return runs;
 }
-function renderMapInfo(vs){
+function mapVisits(){
+  // each stop in time order; the same shop twice in a row (within 15 min) is one stop
+  const ev=[...logs.map(l=>({t:new Date(l.delivered_at).getTime(),x:l,kind:'d'})),...pickups.map(p=>({t:new Date(p.picked_at).getTime(),x:p,kind:'p'}))].sort((a,b)=>a.t-b.t);
+  const vs=[];
+  ev.forEach(e=>{
+    const key=e.x.place_id||String(e.x.shop_name).toLowerCase(),last=vs[vs.length-1];
+    let v=last&&last.key===key&&e.t-last.tEnd<15*60000?last:null;
+    if(!v){v={key,name:e.x.shop_name,address:e.x.address,lat:e.x.lat,lng:e.x.lng,place_id:e.x.place_id,t:e.t,tEnd:e.t,items:[],picks:[]};vs.push(v)}
+    v.tEnd=e.t;if(v.lat==null&&e.x.lat!=null){v.lat=e.x.lat;v.lng=e.x.lng}
+    (e.kind==='d'?v.items:v.picks).push(e.x);
+  });
+  vs.forEach(v=>{v.ok=v.items.filter(l=>l.status!=='failed').length;v.bad=v.items.length-v.ok});
+  const runs=splitRuns(vs,G.dayConfirms).map((list,i)=>{list.forEach((v,k)=>{v.n=k+1;v.run=i;v.id=i+'-'+(k+1)});return{i,list,color:LTCharts.catColor(i),from:list[0].t,to:list[list.length-1].tEnd}});
+  return runs;
+}
+let runKmCache={};try{runKmCache=JSON.parse(localStorage.getItem('dlrunkm')||'{}')||{}}catch(e){}
+function runPath(run){const b=homeBase(),mid=run.list.filter(v=>v.lat!=null).map(v=>({lat:Number(v.lat),lng:Number(v.lng)}));return b?[b,...mid,...(SET.base_return!==false?[b]:[])]:mid}
+async function runKmOf(run){
+  const pts=runPath(run);if(pts.length<2)return null;
+  const sig=pts.map(p=>p.lat.toFixed(4)+','+p.lng.toFixed(4)).join(';');
+  if(runKmCache[sig]&&!runKmCache[sig].est)return runKmCache[sig];
+  const r=await roadKm(pts);runKmCache[sig]=r;
+  const k=Object.keys(runKmCache);if(k.length>60)k.slice(0,k.length-60).forEach(x=>delete runKmCache[x]);
+  try{localStorage.setItem('dlrunkm',JSON.stringify(runKmCache))}catch(e){}
+  return r;
+}
+function renderMapInfo(runs){
   if(!$('mapsum'))return;
+  const vs=runs.flatMap(r=>r.list);
   const ok=logs.filter(l=>l.status!=='failed').length,bad=logs.length-ok;
   const ts=[...logs.map(l=>l.delivered_at),...pickups.map(p=>p.picked_at)].map(t=>new Date(t).getTime()).sort((a,b)=>a-b);
   const k=homeBase()&&kmCache[day],isToday=day===dstr(Date.now()),todo=isToday?stops.filter(x=>!x.done).length:0;
   const span=ts.length>1?Math.round((ts[ts.length-1]-ts[0])/60000):0;
   const item=(v,l,cls)=>`<div class="ms${cls?' '+cls:''}"><b>${v}</b><span>${l}</span></div>`;
-  $('mapsum').innerHTML=`<div class="msgrid">${item(ok,'delivered')}${bad?item(bad,'not delivered','warn'):''}${item(pickups.length,'returns')}${item(vs.length,'shops')}${k?item(kmf(k.km)+(k.est?' ≈':''),'km'):''}${ts.length?item(fmt(ts[0]),'first drop'):''}${ts.length>1?item(fmt(ts[ts.length-1]),'last drop'):''}${span?item(Math.floor(span/60)+'h '+(span%60)+'m','first to last'):''}${todo?item(todo,'still to do'):''}</div>`;
-  $('maptl').innerHTML=vs.map(g=>`<button class="tl" data-tl="${esc(g.place_id||g.name.toLowerCase())}"><span class="tln ${g.bad&&!g.ok?'bad':!g.items.length?'ret':''}">${g.n}</span><span class="stn"><b>${esc(g.name)}</b><small>${[...g.items.map(l=>fmt(l.delivered_at)+' · '+(l.status==='failed'?'Not delivered'+(l.reason?' ('+esc(l.reason)+')':''):esc(pf(l.psi,l.refs)))),...g.picks.map(p=>fmt(p.picked_at)+' · ↩ Return'+(p.note?' · '+esc(p.note):''))].join('<br>')}</small></span>${g.lat==null?'<span class="mut" style="font-size:12px">no pin</span>':''}</button>`).join('')||'<p class="mut">Nothing logged on this day.</p>';
+  $('mapsum').innerHTML=`<div class="msgrid">${runs.length>1?item(runs.length,'trips'):''}${item(ok,'delivered')}${bad?item(bad,'not delivered','warn'):''}${item(pickups.length,'returns')}${item(new Set(vs.map(v=>v.key)).size,'shops')}${k?item(kmf(k.km)+(k.est?' ≈':''),'km'):''}${ts.length?item(fmt(ts[0]),'first drop'):''}${ts.length>1?item(fmt(ts[ts.length-1]),'last drop'):''}${span?item(Math.floor(span/60)+'h '+(span%60)+'m','first to last'):''}${todo?item(todo,'still to do'):''}</div>`;
+  // run picker
+  if(G.runSel!=='all'&&!(G.runSel<runs.length))G.runSel='all';
+  $('mapruns').innerHTML=runs.length>1?`<button class="g s${G.runSel==='all'?' sel':''}" data-run="all">All trips</button>`+runs.map(r=>`<button class="g s${G.runSel===r.i?' sel':''}" data-run="${r.i}"><span class="dot" style="--dc:${r.color}"></span>Trip ${r.i+1} · ${fmt(r.from)}</button>`).join(''):'';
+  const show=runs.filter(r=>G.runSel==='all'||G.runSel===r.i);
+  $('maptl').innerHTML=show.map(r=>`<div class="tlrun"><span class="dot" style="--dc:${r.color}"></span><b>Trip ${r.i+1}</b><span class="mut"> · ${fmt(r.from)}${r.to>r.from?' – '+fmt(r.to):''} · ${r.list.length} stop${r.list.length>1?'s':''}<span id="rk-${r.i}"></span></span></div>`+
+    r.list.map(g=>`<button class="tl" data-tl="${g.id}"><span class="tln ${g.bad&&!g.ok?'bad':''}" style="${g.bad&&!g.ok?'':'background:'+r.color+';color:#fff'}">${g.n}</span><span class="stn"><b>${esc(g.name)}</b><small>${[...g.items.map(l=>fmt(l.delivered_at)+' · '+(l.status==='failed'?'Not delivered'+(l.reason?' ('+esc(l.reason)+')':''):esc(pf(l.psi,l.refs)))),...g.picks.map(p=>fmt(p.picked_at)+' · ↩ Return'+(p.note?' · '+esc(p.note):''))].join('<br>')}</small></span>${g.lat==null?'<span class="mut" style="font-size:12px">no pin</span>':''}</button>`).join('')).join('')||'<p class="mut">Nothing logged on this day.</p>';
+  if(homeBase())show.forEach(r=>runKmOf(r).then(k=>{const el=$('rk-'+r.i);if(el&&k)el.textContent=' · '+kmf(k.km)+' km'+(k.est?' ≈':'')}).catch(()=>{}));
 }
+let mlines=[];
 function renderMap(){
-  const vs=mapVisits();renderMapInfo(vs);
+  const runs=mapVisits();renderMapInfo(runs);
   if(tab!=='map'||!G.maps)return;
   if(!map)map=new G.maps.Map($('map'),{center:{lat:-39.0556,lng:174.0752},zoom:12,minZoom:5,restriction:{latLngBounds:{north:-33.5,south:-48,west:165.5,east:179.5},strictBounds:false},mapId:'DEMO_MAP_ID',streetViewControl:false,mapTypeControl:false});
-  mk.forEach(m=>m.map=null);mk=[];mkBy={};if(mline){mline.setMap(null);mline=null}
+  mk.forEach(m=>m.map=null);mk=[];mkBy={};mlines.forEach(l=>l.setMap(null));mlines=[];
   iw=iw||new google.maps.InfoWindow();
-  const cs=getComputedStyle(document.documentElement),acc=cs.getPropertyValue('--acc').trim()||'#3d6ea6',warn='#c0562b',ret='#7a5bb0';
+  const acc=getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#3d6ea6',warn='#c0562b';
   const bounds=new google.maps.LatLngBounds();let n=0;
   const pin=(o)=>new G.marker.PinElement(o).element;
-  const add=(pos,content,title,html,key)=>{const m=new G.marker.AdvancedMarkerElement({map,position:pos,title,content});if(html)m.addListener('click',()=>{iw.setContent(html);iw.open({map,anchor:m})});mk.push(m);if(key)mkBy[key]=m;bounds.extend(pos);n++;return m};
-  const path=[];
-  const b=homeBase();
-  if(b&&$('mbase').checked){add(b,pin({background:'#16181a',borderColor:'#16181a',glyph:'🏠',scale:1.1}),'Home base',`<div class="iw"><b>Home base</b><br>${esc(SET.base_name||'')}</div>`);path.push(b)}
-  vs.filter(g=>g.lat!=null).forEach(g=>{
-    const pos={lat:Number(g.lat),lng:Number(g.lng)},col=g.ok?acc:g.bad?warn:ret,key=g.place_id||g.name.toLowerCase();
+  const add=(pos,content,title,html,key,z)=>{const m=new G.marker.AdvancedMarkerElement({map,position:pos,title,content,zIndex:z||0});if(html)m.addListener('click',()=>{iw.setContent(html);iw.open({map,anchor:m})});mk.push(m);if(key)mkBy[key]=m;bounds.extend(pos);n++;return m};
+  const b=homeBase(),show=runs.filter(r=>G.runSel==='all'||G.runSel===r.i);
+  if(b&&$('mbase').checked)add(b,pin({background:'#16181a',borderColor:'#16181a',glyph:'🏠',scale:1.1}),'Home base',`<div class="iw"><b>Home base</b><br>${esc(SET.base_name||'')}</div>`,null,999);
+  show.forEach(r=>r.list.filter(g=>g.lat!=null).forEach(g=>{
+    const pos={lat:Number(g.lat),lng:Number(g.lng)},failed=g.bad&&!g.ok,key=g.key;
     const sh=myShops.find(x=>shopKey(x)===key),nav='https://www.google.com/maps/dir/?api=1&destination='+pos.lat+','+pos.lng;
-    const html=`<div class="iw"><b>${g.n}. ${esc(g.name)}</b>${g.address?'<br><span style="color:#666">'+esc(g.address)+'</span>':''}<hr>${g.items.map(l=>`${fmt(l.delivered_at)} · ${l.status==='failed'?'<b style="color:'+warn+'">Not delivered</b> '+esc(l.reason||''):esc(pf(l.psi,l.refs))}${l.note?'<br><i>'+esc(l.note)+'</i>':''}`).join('<br>')}${g.picks.map(p=>`<br>↩ ${fmt(p.picked_at)} Return${p.note?' · '+esc(p.note):''}`).join('')}${lowOf(key).length?`<br><b style="color:${warn}">🔧 ${lowOf(key).length} low on stock</b>`:''}<div style="margin-top:8px;display:flex;gap:12px"><a href="${nav}" target="_blank" rel="noopener">🧭 Navigate</a><a href="#" data-shopk="${esc(key)}" data-shopn="${esc(sh?sh.name:g.name)}">Shop page</a></div></div>`;
-    add(pos,pin({background:col,borderColor:col,glyph:String(g.n),glyphColor:'#fff'}),g.name,html,key);path.push(pos);
-  });
-  if(day===dstr(Date.now())&&$('mtodo').checked)stops.filter(x=>!x.done&&x.lat!=null).forEach((x,i)=>{
+    const html=`<div class="iw"><b>${runs.length>1?'Trip '+(r.i+1)+' · ':''}${g.n}. ${esc(g.name)}</b>${g.address?'<br><span style="color:#666">'+esc(g.address)+'</span>':''}<hr>${g.items.map(l=>`${fmt(l.delivered_at)} · ${l.status==='failed'?'<b style="color:'+warn+'">Not delivered</b> '+esc(l.reason||''):esc(pf(l.psi,l.refs))}${l.note?'<br><i>'+esc(l.note)+'</i>':''}`).join('<br>')}${g.picks.map(p=>`<br>↩ ${fmt(p.picked_at)} Return${p.note?' · '+esc(p.note):''}`).join('')}${lowOf(key).length?`<br><b style="color:${warn}">🔧 ${lowOf(key).length} low on stock</b>`:''}<div style="margin-top:8px;display:flex;gap:12px"><a href="${nav}" target="_blank" rel="noopener">🧭 Navigate</a><a href="#" data-shopk="${esc(key)}" data-shopn="${esc(sh?sh.name:g.name)}">Shop page</a></div></div>`;
+    add(pos,pin(failed?{background:'#ffffff',borderColor:warn,glyph:String(g.n),glyphColor:warn}:{background:r.color,borderColor:r.color,glyph:String(g.n),glyphColor:'#fff'}),g.name,html,g.id,10+r.i);
+  }));
+  if(day===dstr(Date.now())&&$('mtodo').checked&&G.runSel==='all')stops.filter(x=>!x.done&&x.lat!=null).forEach(x=>{
     add({lat:Number(x.lat),lng:Number(x.lng)},pin({background:'#ffffff',borderColor:acc,glyphColor:acc,scale:.9}),x.shop_name,`<div class="iw"><b>${esc(x.shop_name)}</b><br>Still to deliver${(x.psi||[]).length?' · '+esc(pf(x.psi,x.refs)):''}${x.address?'<br>'+esc(x.address):''}</div>`);
   });
-  const run=++mapRun;let roads=null;
-  if($('mroute').checked&&path.length>1){
-    mline=new google.maps.Polyline({map,path,strokeColor:acc,strokeOpacity:.35,strokeWeight:3,icons:[{icon:{path:google.maps.SymbolPath.FORWARD_OPEN_ARROW,scale:2.6,strokeColor:acc},offset:'40px',repeat:'110px'}]});
-    roadPath(path).then(rp=>{if(run!==mapRun||!mline)return;mline.setPath(rp);mline.setOptions({strokeOpacity:.85});roads=true;note()}).catch(()=>{if(run!==mapRun)return;roads=false;note()});
-  }
+  const run=++mapRun;let roads=null,pending=0;
+  if($('mroute').checked)show.forEach(r=>{
+    const path=runPath(r);if(path.length<2)return;
+    const line=new google.maps.Polyline({map,path,strokeColor:r.color,strokeOpacity:.3,strokeWeight:4,icons:[{icon:{path:google.maps.SymbolPath.FORWARD_OPEN_ARROW,scale:2.6,strokeColor:r.color},offset:'40px',repeat:'110px'}]});
+    mlines.push(line);pending++;
+    roadPath(path).then(rp=>{if(run!==mapRun)return;line.setPath(rp);line.setOptions({strokeOpacity:.85});if(roads!==false)roads=true;if(!--pending)note()}).catch(()=>{if(run!==mapRun)return;roads=false;if(!--pending)note()});
+  });
   if(n>1)map.fitBounds(bounds,60);else if(n){map.setCenter(bounds.getCenter());map.setZoom(15)}
-  const nopin=vs.filter(g=>g.lat==null).length;
-  const note=()=>{$('mapnote').textContent=(vs.length?'Numbers are the order you got there. Tap a pin or a line in the timeline.':'No drops on this day.')+(nopin?' '+nopin+' shop'+(nopin>1?'s':'')+' had no map location.':'')+($('mroute').checked&&path.length>1?(roads===true?' The route line follows the roads, in the order you went.':roads===false?' Couldn’t get the roads from Google, so the line is straight between drops.':' Loading the road route…'):'')};
+  const nopin=show.flatMap(r=>r.list).filter(g=>g.lat==null).length;
+  const note=()=>{$('mapnote').textContent=(runs.length?(runs.length>1?'Each colour is one trip out: from base, through its drops, and back. Numbers are the order within the trip. A new trip starts when you confirm a run or after a 35-minute gap.':'Numbers are the order you got there. Tap a pin or a line in the timeline.'):'No drops on this day.')+(nopin?' '+nopin+' stop'+(nopin>1?'s':'')+' had no map location.':'')+($('mroute').checked&&mlines.length?(roads===true?' Lines follow the roads.':roads===false?' Couldn’t get the roads from Google, so lines are straight.':' Loading the road route…'):'')};
   note();
 }
 ['mroute','mtodo','mbase'].forEach(id=>$(id).onchange=renderMap);
+$('mapruns').onclick=e=>{const b=e.target.closest('button');if(!b)return;G.runSel=b.dataset.run==='all'?'all':Number(b.dataset.run);renderMap()};
 $('maptl').onclick=e=>{
   const b=e.target.closest('button');if(!b||!b.dataset.tl)return;
   const m=mkBy[b.dataset.tl];if(!m||!map)return toast('That shop has no map location.');
@@ -980,8 +1026,9 @@ $('maptl').onclick=e=>{
 };
 
 /* ---------- returns / pickups ---------- */
-async function loadPickups(a,b){
-  const {data,error}=await sb.from('pickups').select('*').gte('picked_at',a.toISOString()).lt('picked_at',b.toISOString()).order('picked_at');
+async function loadPickups(a,b,uid){
+  uid=uid||ME||await myId();
+  const {data,error}=await sb.from('pickups').select('*').eq('user_id',uid).gte('picked_at',a.toISOString()).lt('picked_at',b.toISOString()).order('picked_at');
   if(!error)pickups=data||[];
 }
 function mountRet(){
@@ -1086,15 +1133,18 @@ async function roadKm(pts){
     return {km:k*1.3,est:true};
   }
 }
-async function dayKm(d,rows){
+async function dayKm(d,rows,confirms){
   const b=homeBase();if(!b)return null;
   const mid=runPts(rows);if(!mid.length)return {km:0,est:false,stops:0};
-  const pts=[b,...mid];if(SET.base_return!==false)pts.push(b);
-  const sig=JSON.stringify(pts.map(p=>[+p.lat.toFixed(4),+p.lng.toFixed(4)]));
+  // split into runs (back to base in between), each base -> drops -> base
+  const items=rows.filter(x=>x.lat!=null&&x.lng!=null).map(x=>({...x,t:new Date(x.t).getTime()})).sort((a,b)=>a.t-b.t).map(x=>({...x,tEnd:x.t}));
+  const legs=splitRuns(items,confirms).map(run=>{const m=runPts(run.map(x=>({...x,t:new Date(x.t).toISOString()})));const p=[b,...m];if(SET.base_return!==false)p.push(b);return p});
+  const sig=JSON.stringify(legs.map(p=>p.map(q=>[+q.lat.toFixed(4),+q.lng.toFixed(4)])));
   const c=kmCache[d];
   if(c&&c.sig===sig&&(!c.est||Date.now()-c.ts<36e5)){if(!c.synced)syncKm(d,c);return c}
-  const r=await roadKm(pts);
-  kmCache[d]={sig,km:r.km,est:r.est,ts:Date.now(),stops:mid.length};syncKm(d,kmCache[d]);
+  let km=0,est=false;for(const p of legs){const r=await roadKm(p);km+=r.km;est=est||r.est}
+  const r={km,est};
+  kmCache[d]={sig,km:r.km,est:r.est,ts:Date.now(),stops:mid.length,runs:legs.length};syncKm(d,kmCache[d]);
   const keep=Object.keys(kmCache).sort().slice(-60);Object.keys(kmCache).forEach(k=>{if(!keep.includes(k))delete kmCache[k]});
   saveKm();return kmCache[d];
 }
@@ -1114,9 +1164,12 @@ async function calcKm(){
   const my=++kmRun;
   const sel=new Date(day+'T00:00:00'),mon=new Date(sel);mon.setDate(sel.getDate()-((sel.getDay()+6)%7));
   const sun=new Date(mon);sun.setDate(mon.getDate()+7);
-  const [d,p]=await Promise.all([
-    sb.from('deliveries').select('delivered_at,lat,lng').gte('delivered_at',mon.toISOString()).lt('delivered_at',sun.toISOString()),
-    sb.from('pickups').select('picked_at,lat,lng').gte('picked_at',mon.toISOString()).lt('picked_at',sun.toISOString())]);
+  const uid=ME||await myId();if(!uid)return;
+  const [d,p,ev]=await Promise.all([
+    sb.from('deliveries').select('delivered_at,lat,lng').eq('user_id',uid).gte('delivered_at',mon.toISOString()).lt('delivered_at',sun.toISOString()),
+    sb.from('pickups').select('picked_at,lat,lng').eq('user_id',uid).gte('picked_at',mon.toISOString()).lt('picked_at',sun.toISOString()),
+    sb.from('run_events').select('created_at').eq('user_id',uid).gte('created_at',mon.toISOString()).lt('created_at',sun.toISOString())]);
+  const conf=ev&&!ev.error?(ev.data||[]).map(x=>new Date(x.created_at).getTime()):[];
   if(my!==kmRun)return;
   if(d.error){el.textContent='';return}
   const byDay={};
@@ -1126,7 +1179,7 @@ async function calcKm(){
   const week=[];let tot=0,est=false;
   for(let i=0;i<7;i++){
     const dd=new Date(mon);dd.setDate(mon.getDate()+i);const k=dstr(dd);
-    const r=byDay[k]?await dayKm(k,byDay[k]):{km:0,est:false,stops:0};
+    const r=byDay[k]?await dayKm(k,byDay[k],conf):{km:0,est:false,stops:0};
     if(my!==kmRun)return;
     week.push({k,dd,...r});tot+=r.km;est=est||r.est;
   }
@@ -1665,22 +1718,56 @@ $('rdpaste').onclick=()=>{
 };
 
 /* ---------- driver or rep layout ---------- */
+// What this person can do comes from their role (built-in or custom). Before the roles SQL is run, fall back to "I use this app as".
+const BUILTIN_PERMS={driver:{deliver:true,stock:true},rep:{round:true,stock:true},counter:{counter:true,stock:true},manager:{deliver:true,counter:true,stock:true,manage_people:true}};
+let MYP=null;try{MYP=JSON.parse(localStorage.getItem('dlperms')||'null')}catch(e){}
+async function loadPerms(){
+  try{
+    const r=await sb.rpc('my_perms');
+    if(!r.error&&r.data&&typeof r.data==='object'){MYP=r.data;try{localStorage.setItem('dlperms',JSON.stringify(MYP))}catch(e){}applyMode();applyStockPerm();return}
+    const uid=ME||await myId(),m=await sb.from('members').select('role').eq('user_id',uid);
+    if(!m.error){const o={};(m.data||[]).forEach(x=>Object.assign(o,BUILTIN_PERMS[x.role]||{}));MYP=o;applyMode();applyStockPerm()}
+  }catch(e){}
+}
+const hasPerms=()=>MYP&&Object.keys(MYP).length>0;
+const canStock=()=>!hasPerms()||!!MYP.stock;
+function applyStockPerm(){document.body.classList.toggle('no-stock',!canStock())}
 function applyMode(){
-  const rep=SET.app_mode==='rep';
-  const show={run:!rep,ret:!rep,round:rep,stock:true,map:!rep,log:!rep};
+  const rep=SET.app_mode==='rep',P=hasPerms()?MYP:null;
+  const show=P?{run:!!P.deliver,ret:!!P.deliver,round:!!P.round,stock:true,map:!!P.deliver,log:!!P.deliver}:{run:!rep,ret:!rep,round:rep,stock:true,map:!rep,log:!rep};
+  if(P&&!P.deliver&&!P.round)Object.assign(show,{run:true,ret:true,map:true,log:true});
   const hid=(SET.prefs&&SET.prefs.hidden)||[];
   if(Object.keys(show).some(k=>show[k]&&!hid.includes(k)))hid.forEach(k=>{show[k]=false});
   document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('hide',!show[b.dataset.t]));
-  if(tab!=='notes'&&tab!=='admin'&&!show[tab])setTab(rep?'round':'run');
+  if(tab!=='notes'&&tab!=='admin'&&!show[tab])setTab(show.run?'run':show.round?'round':'stock');
 }
 
 /* ---------- admin page (super-admin, company admin, branch manager) ---------- */
 let ADM=null,admLevel=null;const admOpen=new Set();
 const ROLE_L={driver:'Driver',rep:'Sales rep',counter:'Counter',manager:'Branch manager'};
+const PERM_L={deliver:['Delivers parts','To deliver, Returns, Map and Log. Shows as a driver on the counter page.'],round:['Sales rounds','The weekly Round tab.'],counter:['Counter page','See the branch’s drivers live, send deliveries, stats, alerts.'],stock:['Edit stock','Change stock counts and lists (everyone can see them).'],manage_people:['Manage people','Admin page for their branch: add people, change roles.']};
+const permText=pm=>Object.keys(PERM_L).filter(k=>pm&&pm[k]).map(k=>PERM_L[k][0].toLowerCase()).join(', ')||'nothing yet';
+function roleOptions(co,full,cur){
+  const D=ADM,out=Object.entries(ROLE_L).filter(([k])=>k!=='manager'||full||cur===k).map(([k,v])=>[k,v]);
+  (D.roles||[]).filter(r=>r.company_id===co&&(full||!r.perms.manage_people||cur==='custom:'+r.id)).forEach(r=>out.push(['custom:'+r.id,r.name]));
+  return out.map(([k,v])=>`<option value="${k}" ${k===cur?'selected':''}>${esc(v)}</option>`).join('');
+}
+const roleName=m=>m.role==='custom'?(((ADM.roles||[]).find(r=>r.id===m.role_id)||{}).name||'No role'):(ROLE_L[m.role]||m.role);
+function editRole(co,id){
+  const r=(ADM.roles||[]).find(x=>x.id===id)||{name:'',perms:{}};
+  $('dlgbody').onclick=null;
+  $('dlgbody').innerHTML=`<b style="font-size:18px">${id?'Edit role':'New role'}</b><p class="mut" style="margin:4px 0 10px">Pick what people with this role can do.</p>
+    <label class="mut">Role name</label><input id="ro-n" value="${esc(r.name)}" placeholder="e.g. Driver + counter">
+    ${Object.entries(PERM_L).map(([k,[t,d]])=>`<label class="ln" style="cursor:pointer;gap:12px"><span><b>${t}</b><br><span class="mut" style="font-size:13.5px">${d}</span></span><input type="checkbox" data-pk="${k}" ${r.perms[k]?'checked':''} style="width:22px;height:22px;margin:0;flex:none"></label>`).join('')}
+    <div class="row" style="margin-top:12px"><button id="ro-ok" style="flex:1">Save role</button>${id?'<button class="g" id="ro-del">Delete</button>':''}<button class="g" id="ro-x">Cancel</button></div>`;
+  $('dlg').showModal();$('ro-x').onclick=()=>$('dlg').close();
+  $('ro-ok').onclick=()=>{const perms={};document.querySelectorAll('#dlgbody [data-pk]').forEach(x=>{if(x.checked)perms[x.dataset.pk]=true});const name=$('ro-n').value.trim();if(!name)return toast('Give the role a name.');$('dlg').close();admDo(null,()=>adm('save_role',{id:id||undefined,company_id:co,name,perms}),id?'Role saved. Everyone with it gets the change next time they open the app.':'Role added. Pick it for people with Manage.')};
+  if($('ro-del'))$('ro-del').onclick=()=>{if(!confirm('Delete the role '+r.name+'?'))return;$('dlg').close();admDo(null,()=>adm('delete_role',{id}),'Role deleted.')};
+}
 async function checkAdmin(){
   try{const r=await sb.rpc('my_admin_level');admLevel=r.error?null:r.data}catch(e){admLevel=null}
   $('admbtn').classList.toggle('hide',!admLevel);
-  try{const {data}=await sb.from('members').select('role').eq('user_id',ME||await myId());$('ctrbtn').classList.toggle('hide',!(data||[]).some(x=>x.role==='counter'||x.role==='manager'));if(admLevel&&location.hash==='#admin'){history.replaceState(null,'',location.pathname);setTab('admin')}}catch(e){}
+  try{const {data}=await sb.from('members').select('role').eq('user_id',ME||await myId());$('ctrbtn').classList.toggle('hide',!(hasPerms()?MYP.counter:(data||[]).some(x=>x.role==='counter'||x.role==='manager')));if(admLevel&&location.hash==='#admin'){history.replaceState(null,'',location.pathname);setTab('admin')}}catch(e){}
 }
 async function adm(action,body){
   const {data,error}=await sb.functions.invoke('admin',{body:{action,...(body||{})}});
@@ -1706,7 +1793,7 @@ function renderAdmin(){
   const lvl={super:'Super-admin',company:'Company admin',manager:'Branch manager'}[D.level]||'';
   const person=m=>{
     const coAdm=D.company_admins.some(a=>a.user_id===m.user_id);
-    return `<div class="adp"><div class="stn"><b>${esc(m.display_name||m.email)}</b><small>${esc(m.email)} · ${ROLE_L[m.role]||esc(m.role)}${coAdm?' · ★ company admin':''}${m.banned?' · <span class="need">access off</span>':''}${!m.signed_in&&!m.banned?' · not signed in yet':''}${m.user_id===D.me?' · you':''}</small></div><button class="g s" data-a="person" data-team="${m.team_id}" data-user="${m.user_id}">Manage</button></div>`;
+    return `<div class="adp"><div class="stn"><b>${esc(m.display_name||m.email)}</b><small>${esc(m.email)} · ${esc(roleName(m))}${coAdm?' · ★ company admin':''}${m.banned?' · <span class="need">access off</span>':''}${!m.signed_in&&!m.banned?' · not signed in yet':''}${m.user_id===D.me?' · you':''}</small></div><button class="g s" data-a="person" data-team="${m.team_id}" data-user="${m.user_id}">Manage</button></div>`;
   };
   const branch=(b,co)=>{
     const mem=D.members.filter(m=>m.team_id===b.id).sort((x,y)=>(x.display_name||x.email).localeCompare(y.display_name||y.email));
@@ -1716,7 +1803,7 @@ function renderAdmin(){
       <div class="adadd"><b>Add a person</b>
         <input id="np-n-${b.id}" placeholder="Name">
         <input id="np-e-${b.id}" type="email" placeholder="Email" autocomplete="off">
-        <select id="np-r-${b.id}">${Object.entries(ROLE_L).filter(([k])=>k!=='manager'||canCo(co)).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
+        <select id="np-r-${b.id}">${roleOptions(co,canCo(co),'driver')}</select>
         <input id="np-p-${b.id}" type="text" placeholder="Password (optional)" autocomplete="new-password">
         <p class="mut" style="margin:0 0 8px">Leave the password blank to email them a link to set their own.</p>
         <button data-a="add" data-id="${b.id}" style="width:100%">Add person</button></div>
@@ -1730,6 +1817,11 @@ function renderAdmin(){
     const brs=D.branches.filter(b=>(b.company_id||null)===c.id),admins=D.company_admins.filter(a=>a.company_id===c.id);
     return `<div class="card"><div class="row sp"><b class="adco">${esc(c.name)}</b>${c.id&&canCo(c.id)?`<button class="g s" data-a="rnco" data-id="${c.id}">Rename</button>`:''}</div>
       ${c.id?`<p class="mut" style="margin:6px 0 4px">Company admins: ${admins.map(a=>esc(a.email)).join(', ')||'none yet'}</p>`:''}
+      ${c.id?`<details class="adbr" data-br="roles-${c.id}" ${admOpen.has('roles-'+c.id)?'open':''}><summary><b>Roles</b> <span class="mut">· ${4+(D.roles||[]).filter(r=>r.company_id===c.id).length}</span></summary>
+        ${Object.entries(ROLE_L).map(([k,v])=>`<div class="adp"><div class="stn"><b>${v}</b><small>Built in · ${permText(BUILTIN_PERMS[k])}</small></div></div>`).join('')}
+        ${(D.roles||[]).filter(r=>r.company_id===c.id).map(r=>`<div class="adp"><div class="stn"><b>${esc(r.name)}</b><small>${permText(r.perms)} · ${D.members.filter(m=>m.role_id===r.id).length} people</small></div>${canCo(c.id)?`<button class="g s" data-a="role" data-co="${c.id}" data-id="${r.id}">Edit</button>`:''}</div>`).join('')}
+        ${canCo(c.id)?`<button class="g s" data-a="role" data-co="${c.id}" style="margin-top:10px">＋ New role</button>`:''}
+      </details>`:''}
       ${brs.map(b=>branch(b,c.id)).join('')||'<p class="mut">No branches yet.</p>'}
       ${c.id&&canCo(c.id)?`<div class="row" style="margin-top:12px"><input id="ad-br-${c.id}" placeholder="New branch name" style="margin:0"><button class="g" data-a="newbr" data-id="${c.id}">Add branch</button></div>`:''}
     </div>`;
@@ -1748,6 +1840,7 @@ $('admbody').onclick=async e=>{
   const a=b.dataset.a,id=b.dataset.id;
   if(a==='newco'){const name=$('ad-co').value.trim();if(!name)return toast('Type the company name.');return admDo(b,()=>adm('create_company',{name}),'Company added.')}
   if(a==='newbr'){const name=$('ad-br-'+id).value.trim();if(!name)return toast('Type the branch name.');return admDo(b,async()=>{const r=await adm('create_branch',{company_id:id,name});admOpen.add(r.id);return r},'Branch added.')}
+  if(a==='role')return editRole(b.dataset.co,id);
   if(a==='rnco'){const c=ADM.companies.find(x=>x.id===id);const v=await askText('Rename company',c&&c.name);if(v&&v.trim())admDo(null,()=>adm('rename',{kind:'company',id,name:v}),'Renamed.');return}
   if(a==='rnbr'){const x=ADM.branches.find(y=>y.id===id);const v=await askText('Rename branch',x&&x.name);if(v&&v.trim())admDo(null,()=>adm('rename',{kind:'branch',id,name:v}),'Renamed.');return}
   if(a==='key'){const v=await askText('Google key for this branch','', 'Paste the key (blank removes it)');if(v!==null)admDo(null,()=>adm('set_branch_key',{team_id:id,key:v}),v.trim()?'Key saved. Everyone in the branch gets it next time they open the app.':'Key removed.');return}
@@ -1765,7 +1858,7 @@ function managePerson(teamId,userId){
   $('dlgbody').onclick=null;
   $('dlgbody').innerHTML=`<b style="font-size:18px">${esc(m.display_name||m.email)}</b><div class="mut" style="margin:2px 0 12px">${esc(m.email)}${m.banned?' · access off':''}</div>
     <label class="mut">Name</label><input id="mp-n" value="${esc(m.display_name||'')}">
-    <label class="mut">Role</label><select id="mp-r">${Object.entries(ROLE_L).filter(([k])=>k!=='manager'||full||m.role==='manager').map(([k,v])=>`<option value="${k}" ${k===m.role?'selected':''}>${v}</option>`).join('')}</select>
+    <label class="mut">Role</label><select id="mp-r">${roleOptions(coId,full,m.role==='custom'?'custom:'+m.role_id:m.role)}</select>
     <label class="mut">Branch</label><select id="mp-b">${D.branches.map(x=>`<option value="${x.id}" ${x.id===teamId?'selected':''}>${esc(x.name)}${D.companies.length>1?' · '+esc((D.companies.find(c=>c.id===x.company_id)||{}).name||''):''}</option>`).join('')}</select>
     <button id="mp-save" style="width:100%">Save</button>
     <div class="row" style="flex-wrap:wrap;margin-top:12px">

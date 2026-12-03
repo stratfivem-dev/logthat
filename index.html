@@ -1967,7 +1967,12 @@ async function loadCharts(){
 function parseInvoice(resp){
   const text=(resp&&resp.fullTextAnnotation&&resp.fullTextAnnotation.text)||'';
   const fix=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1');
-  const W=((resp&&resp.textAnnotations)||[]).slice(1).map(w=>{const v=((w.boundingPoly||{}).vertices||[]).map(p=>({x:p.x||0,y:p.y||0}));const xs=v.map(p=>p.x),ys=v.map(p=>p.y);const y0=Math.min(...ys),y1=Math.max(...ys);return{t:String(w.description||''),x0:Math.min(...xs),x1:Math.max(...xs),y0,y1,cy:(y0+y1)/2,h:Math.max(1,y1-y0)}}).filter(w=>isFinite(w.cy));
+  // Photos are rarely straight: work out the tilt from the words themselves and straighten every box,
+  // so a label on the left still lines up with its value on the far right.
+  const raw=((resp&&resp.textAnnotations)||[]).slice(1).map(w=>({t:String(w.description||''),v:((w.boundingPoly||{}).vertices||[]).map(p=>({x:p.x||0,y:p.y||0}))})).filter(w=>w.v.length===4);
+  const ang=(()=>{const a=raw.filter(w=>w.t.length>=4).map(w=>Math.atan2(w.v[1].y-w.v[0].y,w.v[1].x-w.v[0].x)).sort((x,y)=>x-y);return a.length?a[a.length>>1]:0})();
+  const cs=Math.cos(ang),sn=Math.sin(ang);
+  const W=raw.map(w=>{const v=w.v.map(p=>({x:p.x*cs+p.y*sn,y:-p.x*sn+p.y*cs}));const xs=v.map(p=>p.x),ys=v.map(p=>p.y);const y0=Math.min(...ys),y1=Math.max(...ys);return{t:w.t,x0:Math.min(...xs),x1:Math.max(...xs),y0,y1,cy:(y0+y1)/2,h:Math.max(1,y1-y0)}}).filter(w=>isFinite(w.cy));
   const same=(a,b)=>Math.abs(a.cy-b.cy)<Math.max(a.h,b.h)*0.6;
   // PSI words
   const psis=[];
@@ -1980,12 +1985,17 @@ function parseInvoice(resp){
   const labels=[];
   W.forEach((w,i)=>{
     let end=null;
-    if(/^O\/N:?$/i.test(w.t))end=w;
-    else if(/^O$/i.test(w.t)&&W[i+1]&&W[i+1].t==='/'&&W[i+2]&&/^N:?$/i.test(W[i+2].t))end=W[i+2];
+    // Google sometimes reads the O as a zero, or splits O/N as "O/ N", "O /N" or "O / N"
+    const n1=W[i+1]&&W[i+1].t,n2=W[i+2]&&W[i+2].t;
+    if(/^[O0]\/N[:.]?$/i.test(w.t))end=w;
+    else if(/^[O0]\/$/i.test(w.t)&&/^N[:.]?$/i.test(n1||''))end=W[i+1];
+    else if(/^[O0]$/i.test(w.t)&&/^\/N[:.]?$/i.test(n1||''))end=W[i+1];
+    else if(/^[O0]$/i.test(w.t)&&n1==='/'&&/^N[:.]?$/i.test(n2||''))end=W[i+2];
+    if(end&&!(W[i-1]&&/^customer$/i.test(W[i-1].t))&&!/^[O]/i.test(w.t))end=null;
     if(!end)return;
     const cand=W.filter(x=>x!==w&&x!==end&&same(x,w)&&x.x0>end.x1+end.h*0.8).sort((a,b)=>a.x0-b.x0),vals=[];
     // take the first run of words after the label; stop at a big gap or the next label (e.g. another invoice beside it)
-    for(const x of cand){if(/^(O|\/|N|O\/N:?|Customer)$/i.test(x.t))break;if(vals.length&&x.x0-vals[vals.length-1].x1>end.h*2.5)break;vals.push(x)}
+    for(const x of cand){if(/^(O|\/|N|[O0]\/N:?|[O0]\/|\/N|Customer)$/i.test(x.t))break;if(vals.length&&x.x0-vals[vals.length-1].x1>end.h*2.5)break;vals.push(x)}
     const val=vals.map(x=>x.t).join(' ').replace(/\s+([\/\-])\s+/g,'$1').trim();
     labels.push({w,val});
   });

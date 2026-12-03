@@ -274,3 +274,8 @@ button.tall{width:100%;margin-top:10px;border-radius:12px}
 .ctbl th{font-size:12px;color:var(--mut);font-weight:700}
 .ctbl .n{text-align:right}
 .ccard>.row.sp:first-child b{font-size:15px;text-transform:none;letter-spacing:0;color:var(--ink)}
+
+/* PSI chips with order numbers */
+.chip .chipt{min-height:28px;padding:0 2px;background:transparent;color:inherit;font:inherit;font-weight:600;border-radius:8px;gap:4px;white-space:nowrap}
+.chip .chipt em{font-style:normal;font-weight:700;color:var(--ink);background:var(--card);border-radius:6px;padding:1px 6px}
+.chip .chipt i{font-style:normal;font-weight:500;opacity:.55;font-size:12.5px}

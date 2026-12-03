@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 <main>
@@ -34,7 +34,7 @@
 
     <section id="v-run">
       <div class="card">
-        <div class="row sp"><b>To deliver</b><button class="g s hide" id="sendlist">Send to Teams</button></div>
+        <div class="row sp"><b>To deliver</b><button class="s hide" id="sendlist">✅ Confirm run</button></div>
         <div id="stops" style="margin:8px 0"></div>
         <div class="row" style="flex-wrap:wrap">
           <button class="g s hide" id="sortnear">⚡ Best route</button>
@@ -137,7 +137,7 @@
       <div class="seg" style="margin-bottom:12px"><button class="on" data-lv="list">List</button><button data-lv="charts">📊 Charts</button></div>
       <div id="logcharts" class="hide"><div id="lc-pick" style="margin-bottom:12px"></div><div id="lc-body"><p class="mut">Loading…</p></div></div>
       <div id="loglistwrap">
-      <div class="row" style="margin-bottom:10px"><input id="lsq" placeholder="Search all days: shop or PSI number" style="margin:0"><button id="lsgo">Search</button></div>
+      <div class="row" style="margin-bottom:10px"><input id="lsq" placeholder="Search: shop, PSI, order no. or rego" style="margin:0"><button id="lsgo">Search</button></div>
       <div id="lsres"></div>
       <div class="row sp" style="margin-bottom:8px"><span class="mut">Day</span><input class="dayin" type="date" style="width:auto;margin:0"></div>
       <div class="card"><div id="loglist"></div>
@@ -173,8 +173,8 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=t=>new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 const dstr=d=>{const x=new Date(d);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
-const lineOf=l=>l.status==='failed'?'<b>Not delivered</b> · '+esc(l.reason||''):'<b>'+esc(pf(l.psi))+'</b>';
-const pf=a=>a&&a.length?a.map(n=>'PSI-'+n).join(', '):'No PSI';
+const lineOf=l=>l.status==='failed'?'<b>Not delivered</b> · '+esc(l.reason||''):'<b>'+esc(pf(l.psi,l.refs))+'</b>';
+const pf=(a,refs)=>a&&a.length?a.map(n=>'PSI-'+n+(refs&&refs[n]?' ('+refs[n]+')':'')).join(', '):'No PSI';
 const isNet=e=>!navigator.onLine||/fetch|network|load failed|timeout|offline/i.test(String(e&&e.message||e));
 let pickups=[],pickedR=null,rPhoto=null,stops=[],logs=[],picked=null,G={},map=null,mk=[],iw=null,tab='run',day=dstr(Date.now()),pend={},queue=[],flushing=false,cur=null;
 try{queue=JSON.parse(localStorage.getItem('dlq')||'[]')}catch(e){}
@@ -193,8 +193,25 @@ function parsePsi(str){
   return out;
 }
 const nums=sel=>{const o=[];document.querySelectorAll(sel).forEach(i=>parsePsi(i.value).forEach(n=>{if(!o.includes(n))o.push(n)}));return o};
-const chipHtml=v=>parsePsi(v).map((n,k)=>`<span class="chip">PSI-${n}<button type="button" data-chipx="${k}" aria-label="Remove PSI-${n}">✕</button></span>`).join('');
-function chipsFor(inp){const c=inp&&inp.nextElementSibling;if(c&&c.classList.contains('chips'))c.innerHTML=chipHtml(inp.value)}
+// Each PSI can carry the invoice's Customer O/N (order number, rego, job no. or STOCK). Tap a chip to set it.
+const chipHtml=(v,refs)=>parsePsi(v).map((n,k)=>`<span class="chip"><button type="button" class="chipt" data-chipref="${k}" aria-label="Order number for PSI-${n}">PSI-${n}${refs&&refs[n]?` <em>${isRego(refs[n])?'🚗 ':''}${esc(refs[n])}</em>`:' <i>＋O/N</i>'}</button><button type="button" data-chipx="${k}" aria-label="Remove PSI-${n}">✕</button></span>`).join('');
+const refKey=inp=>inp&&inp.dataset.id?inp.dataset.id:'pp';
+function refsOf(key){if(key==='pp')return G.ppRefs||(G.ppRefs={});const d=drafts[key];if(d&&d.refs)return d.refs;const st=stops.find(x=>x.id===key);return (st&&st.refs)||{}}
+function setRef(key,psi,ref){
+  ref=String(ref||'').trim().toUpperCase().slice(0,40);
+  if(key==='pp'){G.ppRefs=G.ppRefs||{};if(ref)G.ppRefs[psi]=ref;else delete G.ppRefs[psi];return}
+  const cur={...refsOf(key)};if(ref)cur[psi]=ref;else delete cur[psi];(drafts[key]=drafts[key]||{}).refs=cur;saveDrafts();queueStopSync(key);
+}
+function refsRow(key,psi){const all=refsOf(key),o={};psi.forEach(n=>{if(all[n])o[n]=all[n]});const v=Object.values(o);return v.length?{refs:o,ref_text:v.join(' ').toLowerCase()}:{refs:null,ref_text:null}}
+const isRego=v=>/^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{2,6}$/.test(v);
+function chipsFor(inp){const c=inp&&inp.nextElementSibling;if(c&&c.classList.contains('chips'))c.innerHTML=chipHtml(inp.value,refsOf(refKey(inp)))}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest&&e.target.closest('[data-chipref]');if(!b)return;
+  const c=b.closest('.chips'),inp=c&&c.previousElementSibling;if(!inp)return;
+  const n=parsePsi(inp.value)[Number(b.dataset.chipref)];if(n==null)return;
+  const key=refKey(inp),v=await askText('Customer O/N for PSI-'+n,refsOf(key)[n]||'','Order no., rego, job no. or STOCK (blank clears)');
+  if(v===null)return;setRef(key,n,v);chipsFor(inp);
+});
 document.addEventListener('input',e=>{if(e.target.matches&&e.target.matches('.sp-in,.pp'))chipsFor(e.target)});
 document.addEventListener('click',e=>{
   const b=e.target.closest&&e.target.closest('[data-chipx]');if(!b)return;
@@ -305,7 +322,9 @@ async function pushDelivery(it){
     await teamsPing('pickup',pr);return;
   }
   const row={...it.row};
-  const ins=await sb.from('deliveries').upsert(row,{onConflict:'id'});if(ins.error)throw ins.error;
+  let ins=await sb.from('deliveries').upsert(row,{onConflict:'id'});
+  if(ins.error&&/refs|ref_text/.test(ins.error.message)){delete row.refs;delete row.ref_text;ins=await sb.from('deliveries').upsert(row,{onConflict:'id'})}
+  if(ins.error)throw ins.error;
   if(it.stopId)await sb.from('plan_stops').update({done:true,psi:row.psi,status:row.status||'delivered',reason:row.reason||null}).eq('id',it.stopId);
   await teamsPing(row.status==='failed'?'failed':'delivered',row,it.progress);
 }
@@ -326,6 +345,7 @@ function snapDrafts(){
   document.querySelectorAll('.sps').forEach(c=>{const id=c.dataset.id;(drafts[id]=drafts[id]||{}).psi=[...c.querySelectorAll('.sp-in')].map(i=>i.value)});
   document.querySelectorAll('.sp-note').forEach(n=>{(drafts[n.dataset.id]=drafts[n.dataset.id]||{}).note=n.value});
   saveDrafts();
+  stops.forEach(x=>{if(!x.done&&drafts[x.id]&&drafts[x.id].psi)queueStopSync(x.id)});
 }
 document.addEventListener('input',e=>{if(e.target.matches&&e.target.matches('.sp-in,.sp-note'))snapDrafts()});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')snapDrafts()});
@@ -334,11 +354,11 @@ function renderStops(){
   snapDrafts();
   $('stops').innerHTML=stops.map((s,i)=>{
     const head=`<div class="row sp"><b>${i+1}. ${shopLink(shopKey(s),s.shop_name)}</b>${s.done?'':`<span class="row"><button class="g s" data-up="${s.id}">▲</button><button class="g s" data-dn="${s.id}">▼</button><button class="g s" data-rm="${s.id}">✕</button></span>`}</div>`;
-    if(s.done)return `<div class="stop done">${head}<div class="mut">${s.status==='failed'?'Not delivered · '+esc(s.reason||''):'Delivered · '+esc(pf(s.psi))}</div>${undoMap[s.id]?`<button class="g s" data-undo="${s.id}" style="margin-top:6px">↶ Undo</button>`:''}</div>`;
+    if(s.done)return `<div class="stop done">${head}<div class="mut">${s.status==='failed'?'Not delivered · '+esc(s.reason||''):'Delivered · '+esc(pf(s.psi,s.refs))}</div>${undoMap[s.id]?`<button class="g s" data-undo="${s.id}" style="margin-top:6px">↶ Undo</button>`:''}</div>`;
     const dp=(drafts[s.id]||{}).psi,pv=(dp&&dp.length?dp.filter(Boolean).join('.'):(s.psi||[]).join('.')),low=lowOf(shopKey(s));
-    return `<div class="stop">${head}${s.assigned_by?'<div class="mut">📥 From the counter</div>':''}${s.address?`<div class="mut addr">${esc(s.address)}</div>`:''}${low.length?`<button class="g s warn" data-stock="${esc(shopKey(s))}" style="margin-top:6px">🔧 ${low.length} low on stock</button>`:''}<div class="sps" data-id="${s.id}"><input class="sp-in" data-id="${s.id}" value="${esc(pv)}" placeholder="PSI · put a dot between several" inputmode="decimal"><div class="chips">${chipHtml(pv)}</div></div><input class="sp-note" data-id="${s.id}" value="${esc(((drafts[s.id]||{}).note??s.note)||'')}" placeholder="Note (optional)"><div class="row"><button class="g" data-cam="${s.id}">📷</button><a class="btn navbtn" href="${navUrl(s)}" target="_blank" rel="noopener">🧭</a><button data-ok="${s.id}" style="flex:1">✓ Delivered</button></div><button class="g s" data-fail="${s.id}" style="margin-top:10px">Couldn’t deliver</button></div>`;
+    return `<div class="stop">${head}${s.assigned_by?'<div class="mut">📥 From the counter</div>':''}${s.address?`<div class="mut addr">${esc(s.address)}</div>`:''}${low.length?`<button class="g s warn" data-stock="${esc(shopKey(s))}" style="margin-top:6px">🔧 ${low.length} low on stock</button>`:''}<div class="sps" data-id="${s.id}"><input class="sp-in" data-id="${s.id}" value="${esc(pv)}" placeholder="PSI · put a dot between several" inputmode="decimal"><div class="chips">${chipHtml(pv,refsOf(s.id))}</div></div><input class="sp-note" data-id="${s.id}" value="${esc(((drafts[s.id]||{}).note??s.note)||'')}" placeholder="Note (optional)"><div class="row"><button class="g" data-cam="${s.id}">📷</button><a class="btn navbtn" href="${navUrl(s)}" target="_blank" rel="noopener">🧭</a><button data-ok="${s.id}" style="flex:1">✓ Delivered</button></div><button class="g s" data-fail="${s.id}" style="margin-top:10px">Couldn’t deliver</button></div>`;
   }).join('')||'<p class="mut">No stops yet. Tap a shop in Quick add, or search below.</p>';
-  $('clrdone').classList.toggle('hide',!stops.some(s=>s.done));const nTodo=stops.filter(s=>!s.done).length;$('sortnear').classList.toggle('hide',nTodo<2);$('openrun').classList.toggle('hide',nTodo<1);renderRet();
+  $('clrdone').classList.toggle('hide',!stops.some(s=>s.done));const nTodo=stops.filter(s=>!s.done).length;$('sortnear').classList.toggle('hide',nTodo<2);$('openrun').classList.toggle('hide',nTodo<1);$('sendlist').classList.toggle('hide',nTodo<1);{let c=G.confirmed;if(!c)try{c=Number(localStorage.getItem('dlconf'))||0}catch(e){}const today=c&&dstr(c)===dstr(Date.now());$('sendlist').textContent=today?'✅ Confirmed '+fmt(c)+' · Again':'✅ Confirm run';$('sendlist').classList.toggle('g',!!today)}renderRet();
   try{localStorage.setItem('dlstops',JSON.stringify(stops))}catch(e){}
 }
 async function commitStop(s,part,msg){
@@ -389,7 +409,7 @@ function openFail(id){
     const reason=$('f-reason').value.trim();if(!reason)return toast('Pick or type a reason.');
     const nt=document.querySelector(`.sp-note[data-id="${id}"]`),psi=nums(`.sp-in[data-id="${id}"]`);
     $('f-ok').disabled=true;
-    const ok=await commitStop(s,{row:{status:'failed',reason,psi,note:(nt&&nt.value.trim())||null}},'Logged: couldn’t deliver to '+s.shop_name);
+    const ok=await commitStop(s,{row:{status:'failed',reason,psi,...refsRow(s.id,psi),note:(nt&&nt.value.trim())||null}},'Logged: couldn’t deliver to '+s.shop_name);
     if(ok)$('dlg').close();else $('f-ok').disabled=false;
   };
 }
@@ -407,7 +427,7 @@ $('stops').onclick=async e=>{
     b.disabled=true;
     const dup=await dupCheck(psi);
     if(dup&&!confirm('PSI-'+dup.n+' was already logged today for '+dup.l.shop_name+' at '+fmt(dup.l.delivered_at)+'. Log it again?')){b.disabled=false;return}
-    const ok=await commitStop(s,{photo:null,row:{psi,note:(nt&&nt.value.trim())||null}},'Logged '+s.shop_name+' · '+pf(psi));
+    const rf=refsRow(s.id,psi),ok=await commitStop(s,{photo:null,row:{psi,...rf,note:(nt&&nt.value.trim())||null}},'Logged '+s.shop_name+' · '+pf(psi,rf.refs));
     if(!ok)b.disabled=false;
   }else if(b.dataset.up||b.dataset.dn){
     const j=b.dataset.up?i-1:i+1;if(j<0||j>=stops.length)return;
@@ -433,10 +453,12 @@ $('clrdone').onclick=()=>{stops.filter(s=>s.done).forEach(s=>delete undoMap[s.id
 $('padd').onclick=async()=>{
   const name=((picked&&picked.name)||(G.ac?G.ac.value:($('plainshop')||{}).value)||'').trim();
   if(!name)return toast('Enter or search for a shop.');
-  const row={shop_name:name,psi:nums('.pp'),sort_order:stops.length};
+  const row={shop_name:name,psi:nums('.pp'),sort_order:stops.length};{const rf=refsRow('pp',row.psi);if(rf.refs)row.refs=rf.refs}
   if(picked)Object.assign(row,{place_id:picked.place_id,address:picked.address,lat:picked.lat,lng:picked.lng});
-  const r=await sb.from('plan_stops').insert(row).select().single();if(r.error)return toast(r.error.message);
-  stops.push(r.data);renderStops();
+  let r=await sb.from('plan_stops').insert(row).select().single();
+  if(r.error&&/refs/.test(r.error.message)){delete row.refs;r=await sb.from('plan_stops').insert(row).select().single()}
+  if(r.error)return toast(r.error.message);
+  G.ppRefs={};stops.push(r.data);renderStops();
   saveShop({name,place_id:row.place_id,address:row.address,lat:row.lat,lng:row.lng});
   picked=null;if(G.ac)G.ac.value='';else $('plainshop').value='';
   {const pp=$('ppsis').querySelector('.pp');pp.value='';chipsFor(pp)}
@@ -458,7 +480,7 @@ async function listen(){
   setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine&&!flushing)loadStops()},60000);
   sb.channel('mystops')
     .on('postgres_changes',{event:'INSERT',schema:'public',table:'plan_stops',filter:'user_id=eq.'+ME},p=>{if(p.new&&p.new.assigned_by){newStopAlert(p.new);reloadSoon()}})
-    .on('postgres_changes',{event:'UPDATE',schema:'public',table:'plan_stops',filter:'user_id=eq.'+ME},p=>{if(p.new&&p.new.assigned_by&&!p.new.done){delete drafts[p.new.id];reloadSoon()}})
+    .on('postgres_changes',{event:'UPDATE',schema:'public',table:'plan_stops',filter:'user_id=eq.'+ME},p=>{if(!p.new||p.new.done||!p.new.assigned_by)return;const t=G.mySync&&G.mySync[p.new.id];if(t&&Date.now()-t<10000)return;delete drafts[p.new.id];saveDrafts();reloadSoon()})
     .on('postgres_changes',{event:'DELETE',schema:'public',table:'plan_stops'},reloadSoon)
     .subscribe();
 }
@@ -557,7 +579,7 @@ applyPrefs(SET.prefs);
 const okHook=u=>{try{const h=new URL(u);return h.protocol==='https:'&&/(\.logic\.azure\.com|\.powerplatform\.com|\.webhook\.office\.com|\.office\.com)$/.test(h.hostname)}catch(e){return false}};
 const fixNulls=o=>{for(const k in o)if(o[k]===null&&k!=='base_lat'&&k!=='base_lng')o[k]=k==='base_return'?true:k==='prefs'?{}:typeof SET[k]==='boolean'?false:'';return o};
 let baseTmp=null;
-function applySettings(){applyPrefs(SET.prefs);applyMode();$('sendlist').classList.toggle('hide',!(SET.teams_on&&SET.teams_webhook&&SET.teams_list));$('tsum').classList.toggle('hide',!(SET.teams_on&&SET.teams_webhook))}
+function applySettings(){applyPrefs(SET.prefs);applyMode();$('tsum').classList.toggle('hide',!(SET.teams_on&&SET.teams_webhook))}
 $('tsum').onclick=async()=>{
   if(!logs.length&&!pickups.length)return toast('Nothing to send for this day.');
   const r=await sb.functions.invoke('send-log',{body:{day,teams:true}});
@@ -577,13 +599,38 @@ async function teamsPing(type,row,progress){
     if(r.error||(r.data&&r.data.error))toast('Saved, but the Teams message failed.',6000);
   }catch(e){}
 }
+// Confirm run: save every stop's PSIs, tell the counter page, and post the list to Teams if that's switched on.
 $('sendlist').onclick=async()=>{
   snapDrafts();
-  const list=stops.filter(s=>!s.done).map(s=>{const d=(drafts[s.id]||{}).psi;return{shop_name:s.shop_name,address:s.address,psi:d&&d.length?parsePsi(d.join('.')):(s.psi||[]).map(Number)}});
-  if(!list.length)return toast('Nothing to send.');
-  const r=await sb.functions.invoke('teams-notify',{body:{type:'list',stops:list}});
-  toast(r.error||(r.data&&r.data.error)?'Teams message failed. Check Settings.':'List sent to Teams.');
+  const todo=stops.filter(s=>!s.done);if(!todo.length)return toast('Nothing to confirm.');
+  const b=$('sendlist');b.disabled=true;
+  await Promise.all(todo.map(s=>syncStop(s.id)));
+  const list=todo.map(s=>{const psi=parsePsi(((drafts[s.id]||{}).psi||[]).join('.')||(s.psi||[]).join('.'));return{shop_name:s.shop_name,address:s.address,psi,refs:refsRow(s.id,psi).refs}});
+  let ok=false;
+  try{const r=await sb.from('run_events').insert({kind:'confirm',stops:list.length,psis:list.reduce((a,x)=>a+x.psi.length,0),detail:list});ok=!r.error;if(r.error&&!/run_events/.test(r.error.message))toast(r.error.message)}catch(e){}
+  let teams='';
+  if(SET.teams_on&&SET.teams_webhook&&SET.teams_list){const r=await sb.functions.invoke('teams-notify',{body:{type:'list',stops:list}});teams=r.error||(r.data&&r.data.error)?' Teams message failed.':' Posted to Teams.'}
+  b.disabled=false;
+  if(!ok&&!navigator.onLine)return toast('No signal. Try again when you’re back online.');
+  G.confirmed=Date.now();try{localStorage.setItem('dlconf',String(G.confirmed))}catch(e){}renderStops();
+  toast('Run confirmed: '+list.length+' stop'+(list.length>1?'s':'')+'.'+(ok?' The counter has been told.':' (Run the latest SQL so the counter gets told.)')+teams,8000);
 };
+// Typed PSIs and order numbers are saved to the stop as you go, so the counter sees them before delivery.
+const stopSyncT={};
+function queueStopSync(id){if(!id||id==='pp')return;clearTimeout(stopSyncT[id]);stopSyncT[id]=setTimeout(()=>syncStop(id),1500)}
+async function syncStop(id){
+  clearTimeout(stopSyncT[id]);
+  const s=stops.find(x=>x.id===id);if(!s||s.done)return;
+  const d=drafts[id];if(!d||!d.psi)return;
+  const psi=parsePsi(d.psi.join('.')),rf=refsRow(id,psi);
+  if(JSON.stringify(psi)===JSON.stringify((s.psi||[]).map(Number))&&JSON.stringify(rf.refs||{})===JSON.stringify(s.refs||{}))return;
+  G.mySync=G.mySync||{};G.mySync[id]=Date.now();
+  try{
+    let r=await sb.from('plan_stops').update({psi,refs:rf.refs}).eq('id',id);
+    if(r.error&&/refs/.test(r.error.message))r=await sb.from('plan_stops').update({psi}).eq('id',id);
+    if(!r.error){s.psi=psi;s.refs=rf.refs}
+  }catch(e){}
+}
 const signOut=async()=>{await sb.auth.signOut();location.reload()};
 async function saveSettings(close){
   const hook=$('s-hook').value.trim();
@@ -704,13 +751,13 @@ async function searchAll(){
   const q=$('lsq').value.trim().replace(/[,()%*]/g,'');
   if(!q){$('lsres').innerHTML='';return}
   const uid=await myId();
-  let flt=`shop_name.ilike.%${q}%`;if(/^\d+(\.\d+)?$/.test(q))flt+=`,psi.cs.{${q}}`;
+  let flt=`shop_name.ilike.%${q}%,ref_text.ilike.%${q.toLowerCase()}%`;if(/^\d+(\.\d+)?$/.test(q))flt+=`,psi.cs.{${q}}`;
   const [d,p]=await Promise.all([
-    sb.from('deliveries').select('*').eq('user_id',uid).or(flt).order('delivered_at',{ascending:false}).limit(50),
+    sb.from('deliveries').select('*').eq('user_id',uid).or(flt).order('delivered_at',{ascending:false}).limit(50).then(x=>x.error&&/ref_text/.test(x.error.message)?sb.from('deliveries').select('*').eq('user_id',uid).or(flt.replace(/,ref_text[^,]*/,'')).order('delivered_at',{ascending:false}).limit(50):x),
     sb.from('pickups').select('*').eq('user_id',uid).ilike('shop_name','%'+q+'%').order('picked_at',{ascending:false}).limit(20)]);
   if(d.error)return toast(isNet(d.error)?'No signal. Try again when you’re back online.':d.error.message);
   const dt=t=>new Date(t).toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})+' '+fmt(t);
-  const rows=[...(d.data||[]).map(l=>({t:l.delivered_at,h:`<b>${esc(l.shop_name)}</b><br><span class="mut">${l.status==='failed'?'Not delivered · '+esc(l.reason||''):esc(pf(l.psi))}${l.note?' · '+esc(l.note):''}</span>`})),
+  const rows=[...(d.data||[]).map(l=>({t:l.delivered_at,h:`<b>${esc(l.shop_name)}</b><br><span class="mut">${l.status==='failed'?'Not delivered · '+esc(l.reason||''):esc(pf(l.psi,l.refs))}${l.note?' · '+esc(l.note):''}</span>`})),
     ...(p.data||[]).map(l=>({t:l.picked_at,h:`↩ <b>${esc(l.shop_name)}</b><br><span class="mut">Return${l.note?' · '+esc(l.note):''}</span>`}))].sort((a,b)=>new Date(b.t)-new Date(a.t));
   $('lsres').innerHTML='<div class="card"><div class="row sp"><b>Results</b><button class="g s" id="lsclr">Clear</button></div>'+(rows.map(r=>`<div class="del"><span>${dt(r.t)}<br>${r.h}</span><button class="g s" data-open="${dstr(r.t)}">Open day</button></div>`).join('')||'<p class="mut">No matches.</p>')+'</div>';
   $('lsclr').onclick=()=>{$('lsres').innerHTML='';$('lsq').value=''};
@@ -766,7 +813,7 @@ $('exp').onclick=()=>{
     const r=await sb.from('deliveries').select('*').gte('delivered_at',a.toISOString()).lt('delivered_at',b.toISOString()).order('delivered_at').limit(5000);
     if(r.error)return toast(r.error.message);
     const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
-    const csv='\ufeffDate,Time,Shop,Address,Status,PSI,Reason,Note\n'+r.data.map(l=>{const d=new Date(l.delivered_at);return [dstr(d),d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),l.shop_name,l.address,l.status==='failed'?'Not delivered':'Delivered',(l.psi||[]).map(n=>'PSI-'+n).join(' '),l.reason,l.note].map(q).join(',')}).join('\n');
+    const csv='\ufeffDate,Time,Shop,Address,Status,PSI,Customer O/N,Reason,Note\n'+r.data.map(l=>{const d=new Date(l.delivered_at);return [dstr(d),d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),l.shop_name,l.address,l.status==='failed'?'Not delivered':'Delivered',(l.psi||[]).map(n=>'PSI-'+n).join(' '),Object.entries(l.refs||{}).map(([n,v])=>'PSI-'+n+': '+v).join('; '),l.reason,l.note].map(q).join(',')}).join('\n');
     const u=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),el=document.createElement('a');
     el.href=u;el.download='deliveries_'+$('x-from').value+'_to_'+$('x-to').value+'.csv';el.click();URL.revokeObjectURL(u);$('dlg').close();
   };
@@ -824,16 +871,39 @@ async function scan(c,cls,id,btn){
       const r=await fetch('https://vision.googleapis.com/v1/images:annotate?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requests:[{image:{content:b64},features:[{type:'DOCUMENT_TEXT_DETECTION'}]}]})});
       const j=await r.json();if(j.error)throw new Error(j.error.message);
       const e=j.responses&&j.responses[0];if(e&&e.error)throw new Error(e.error.message);
-      const text=(e&&e.fullTextAnnotation&&e.fullTextAnnotation.text)||'';
-      const found=[...new Set([...text.matchAll(/P[S5][I1l|]\s*[:#\-\u2010-\u2015]?\s*([0-9OoIl]{3,})/gi)].map(m=>m[1].replace(/[Oo]/g,'0').replace(/[Il]/g,'1')))];
-      found.length?(fillFields(c,cls,id,found),toast('Read '+found.join(', ')+'. Added to the list. Check before logging.',8000)):toast('No PSI number found. Try a closer, flatter photo.');
+      const got=parseInvoice(e),found=got.map(x=>x.psi);
+      if(found.length){
+        fillFields(c,cls,id,found);
+        const key=id||'pp',inp=c.querySelector('.'+cls);got.forEach(x=>{if(x.ref)setRef(key,Number(x.psi),x.ref)});chipsFor(inp);
+        toast('Read '+got.map(x=>x.psi+(x.ref?' ('+x.ref+')':'')).join(', ')+'. Check before logging.',8000);
+      }else toast('No PSI number found. Try a closer, flatter photo.');
     }catch(err){toast(isNet(err)?'No signal. Type the PSI instead.':'Scan failed: '+err.message,10000)}
     btn.textContent=old;btn.disabled=false;
   }
 }
 $('pcam').onclick=()=>scan($('ppsis'),'pp',null,$('pcam'));
 // Map page: summary, numbered drops in order, route line, home base, still-to-do stops, timeline.
-let mline=null,mkBy={};
+let mline=null,mkBy={},mapRun=0;
+// Road-following route line: one Google request per day's set of drops, saved on the phone.
+let roadCache={};try{roadCache=JSON.parse(localStorage.getItem('dlroad')||'{}')||{}}catch(e){}
+async function roadPath(pts){
+  const sig=pts.map(p=>p.lat.toFixed(4)+','+p.lng.toFixed(4)).join(';');
+  if(roadCache[sig])return roadCache[sig].map(([a,b])=>({lat:a,lng:b}));
+  await G.ready;if(!G.maps)throw new Error('no maps');
+  const {Route}=await google.maps.importLibrary('routes');
+  let out=[];
+  for(let i=0;i<pts.length-1;i+=26){
+    const seg=pts.slice(i,i+27),req=w=>({origin:seg[0],destination:seg[seg.length-1],intermediates:seg.slice(1,-1).map(w),travelMode:'DRIVING',fields:['path']});
+    let res;try{res=await Route.computeRoutes(req(p=>({location:p})))}catch(e){res=await Route.computeRoutes(req(p=>p))}
+    const rt=res&&res.routes&&res.routes[0];if(!rt||!rt.path||!rt.path.length)throw new Error('no path');
+    out.push(...rt.path.map(q=>({lat:typeof q.lat==='function'?q.lat():Number(q.lat),lng:typeof q.lng==='function'?q.lng():Number(q.lng)})));
+  }
+  const step=Math.max(1,Math.ceil(out.length/1500));out=out.filter((_,k)=>k%step===0||k===out.length-1);
+  const keys=Object.keys(roadCache);if(keys.length>20)keys.slice(0,keys.length-20).forEach(k=>delete roadCache[k]);
+  roadCache[sig]=out.map(q=>[+q.lat.toFixed(5),+q.lng.toFixed(5)]);
+  try{localStorage.setItem('dlroad',JSON.stringify(roadCache))}catch(e){roadCache={}}
+  return out;
+}
 function mapVisits(){
   const gs=groups().map(g=>{
     const ts=[...g.items.map(l=>l.delivered_at),...g.picks.map(p=>p.picked_at)].map(t=>new Date(t).getTime());
@@ -851,7 +921,7 @@ function renderMapInfo(vs){
   const span=ts.length>1?Math.round((ts[ts.length-1]-ts[0])/60000):0;
   const item=(v,l,cls)=>`<div class="ms${cls?' '+cls:''}"><b>${v}</b><span>${l}</span></div>`;
   $('mapsum').innerHTML=`<div class="msgrid">${item(ok,'delivered')}${bad?item(bad,'not delivered','warn'):''}${item(pickups.length,'returns')}${item(vs.length,'shops')}${k?item(kmf(k.km)+(k.est?' ≈':''),'km'):''}${ts.length?item(fmt(ts[0]),'first drop'):''}${ts.length>1?item(fmt(ts[ts.length-1]),'last drop'):''}${span?item(Math.floor(span/60)+'h '+(span%60)+'m','first to last'):''}${todo?item(todo,'still to do'):''}</div>`;
-  $('maptl').innerHTML=vs.map(g=>`<button class="tl" data-tl="${esc(g.place_id||g.name.toLowerCase())}"><span class="tln ${g.bad&&!g.ok?'bad':!g.items.length?'ret':''}">${g.n}</span><span class="stn"><b>${esc(g.name)}</b><small>${[...g.items.map(l=>fmt(l.delivered_at)+' · '+(l.status==='failed'?'Not delivered'+(l.reason?' ('+esc(l.reason)+')':''):esc(pf(l.psi)))),...g.picks.map(p=>fmt(p.picked_at)+' · ↩ Return'+(p.note?' · '+esc(p.note):''))].join('<br>')}</small></span>${g.lat==null?'<span class="mut" style="font-size:12px">no pin</span>':''}</button>`).join('')||'<p class="mut">Nothing logged on this day.</p>';
+  $('maptl').innerHTML=vs.map(g=>`<button class="tl" data-tl="${esc(g.place_id||g.name.toLowerCase())}"><span class="tln ${g.bad&&!g.ok?'bad':!g.items.length?'ret':''}">${g.n}</span><span class="stn"><b>${esc(g.name)}</b><small>${[...g.items.map(l=>fmt(l.delivered_at)+' · '+(l.status==='failed'?'Not delivered'+(l.reason?' ('+esc(l.reason)+')':''):esc(pf(l.psi,l.refs)))),...g.picks.map(p=>fmt(p.picked_at)+' · ↩ Return'+(p.note?' · '+esc(p.note):''))].join('<br>')}</small></span>${g.lat==null?'<span class="mut" style="font-size:12px">no pin</span>':''}</button>`).join('')||'<p class="mut">Nothing logged on this day.</p>';
 }
 function renderMap(){
   const vs=mapVisits();renderMapInfo(vs);
@@ -869,16 +939,21 @@ function renderMap(){
   vs.filter(g=>g.lat!=null).forEach(g=>{
     const pos={lat:Number(g.lat),lng:Number(g.lng)},col=g.ok?acc:g.bad?warn:ret,key=g.place_id||g.name.toLowerCase();
     const sh=myShops.find(x=>shopKey(x)===key),nav='https://www.google.com/maps/dir/?api=1&destination='+pos.lat+','+pos.lng;
-    const html=`<div class="iw"><b>${g.n}. ${esc(g.name)}</b>${g.address?'<br><span style="color:#666">'+esc(g.address)+'</span>':''}<hr>${g.items.map(l=>`${fmt(l.delivered_at)} · ${l.status==='failed'?'<b style="color:'+warn+'">Not delivered</b> '+esc(l.reason||''):esc(pf(l.psi))}${l.note?'<br><i>'+esc(l.note)+'</i>':''}`).join('<br>')}${g.picks.map(p=>`<br>↩ ${fmt(p.picked_at)} Return${p.note?' · '+esc(p.note):''}`).join('')}${lowOf(key).length?`<br><b style="color:${warn}">🔧 ${lowOf(key).length} low on stock</b>`:''}<div style="margin-top:8px;display:flex;gap:12px"><a href="${nav}" target="_blank" rel="noopener">🧭 Navigate</a><a href="#" data-shopk="${esc(key)}" data-shopn="${esc(sh?sh.name:g.name)}">Shop page</a></div></div>`;
+    const html=`<div class="iw"><b>${g.n}. ${esc(g.name)}</b>${g.address?'<br><span style="color:#666">'+esc(g.address)+'</span>':''}<hr>${g.items.map(l=>`${fmt(l.delivered_at)} · ${l.status==='failed'?'<b style="color:'+warn+'">Not delivered</b> '+esc(l.reason||''):esc(pf(l.psi,l.refs))}${l.note?'<br><i>'+esc(l.note)+'</i>':''}`).join('<br>')}${g.picks.map(p=>`<br>↩ ${fmt(p.picked_at)} Return${p.note?' · '+esc(p.note):''}`).join('')}${lowOf(key).length?`<br><b style="color:${warn}">🔧 ${lowOf(key).length} low on stock</b>`:''}<div style="margin-top:8px;display:flex;gap:12px"><a href="${nav}" target="_blank" rel="noopener">🧭 Navigate</a><a href="#" data-shopk="${esc(key)}" data-shopn="${esc(sh?sh.name:g.name)}">Shop page</a></div></div>`;
     add(pos,pin({background:col,borderColor:col,glyph:String(g.n),glyphColor:'#fff'}),g.name,html,key);path.push(pos);
   });
   if(day===dstr(Date.now())&&$('mtodo').checked)stops.filter(x=>!x.done&&x.lat!=null).forEach((x,i)=>{
-    add({lat:Number(x.lat),lng:Number(x.lng)},pin({background:'#ffffff',borderColor:acc,glyphColor:acc,scale:.9}),x.shop_name,`<div class="iw"><b>${esc(x.shop_name)}</b><br>Still to deliver${(x.psi||[]).length?' · '+esc(pf(x.psi)):''}${x.address?'<br>'+esc(x.address):''}</div>`);
+    add({lat:Number(x.lat),lng:Number(x.lng)},pin({background:'#ffffff',borderColor:acc,glyphColor:acc,scale:.9}),x.shop_name,`<div class="iw"><b>${esc(x.shop_name)}</b><br>Still to deliver${(x.psi||[]).length?' · '+esc(pf(x.psi,x.refs)):''}${x.address?'<br>'+esc(x.address):''}</div>`);
   });
-  if($('mroute').checked&&path.length>1)mline=new google.maps.Polyline({map,path,strokeColor:acc,strokeOpacity:.75,strokeWeight:3,icons:[{icon:{path:google.maps.SymbolPath.FORWARD_OPEN_ARROW,scale:2.6,strokeColor:acc},offset:'40px',repeat:'110px'}]});
+  const run=++mapRun;let roads=null;
+  if($('mroute').checked&&path.length>1){
+    mline=new google.maps.Polyline({map,path,strokeColor:acc,strokeOpacity:.35,strokeWeight:3,icons:[{icon:{path:google.maps.SymbolPath.FORWARD_OPEN_ARROW,scale:2.6,strokeColor:acc},offset:'40px',repeat:'110px'}]});
+    roadPath(path).then(rp=>{if(run!==mapRun||!mline)return;mline.setPath(rp);mline.setOptions({strokeOpacity:.85});roads=true;note()}).catch(()=>{if(run!==mapRun)return;roads=false;note()});
+  }
   if(n>1)map.fitBounds(bounds,60);else if(n){map.setCenter(bounds.getCenter());map.setZoom(15)}
   const nopin=vs.filter(g=>g.lat==null).length;
-  $('mapnote').textContent=(vs.length?'Numbers are the order you got there. Tap a pin or a line in the timeline.':'No drops on this day.')+(nopin?' '+nopin+' shop'+(nopin>1?'s':'')+' had no map location.':'')+($('mroute').checked&&path.length>1?' The route line joins drops in order (straight lines, not roads).':'');
+  const note=()=>{$('mapnote').textContent=(vs.length?'Numbers are the order you got there. Tap a pin or a line in the timeline.':'No drops on this day.')+(nopin?' '+nopin+' shop'+(nopin>1?'s':'')+' had no map location.':'')+($('mroute').checked&&path.length>1?(roads===true?' The route line follows the roads, in the order you went.':roads===false?' Couldn’t get the roads from Google, so the line is straight between drops.':' Loading the road route…'):'')};
+  note();
 }
 ['mroute','mtodo','mbase'].forEach(id=>$(id).onchange=renderMap);
 $('maptl').onclick=e=>{
@@ -1361,7 +1436,7 @@ async function openShop(key,name){
   else{
     const c=cnt.data||[],thisM=c.filter(x=>new Date(x.delivered_at)>=mStart).length;
     $('sh-del').innerHTML=`<p class="mut" style="margin:8px 0">This month: <b>${thisM}</b> · Last month: <b>${c.length-thisM}</b></p>`+
-      ((d.data||[]).map(l=>`<div class="del"><span>${dt(l.delivered_at)} ${fmt(l.delivered_at)}<br><span class="mut">${l.status==='failed'?'Not delivered · '+esc(l.reason||''):esc(pf(l.psi))}${l.note?' · '+esc(l.note):''}</span></span></div>`).join('')||'<p class="mut">No deliveries yet.</p>');
+      ((d.data||[]).map(l=>`<div class="del"><span>${dt(l.delivered_at)} ${fmt(l.delivered_at)}<br><span class="mut">${l.status==='failed'?'Not delivered · '+esc(l.reason||''):esc(pf(l.psi,l.refs))}${l.note?' · '+esc(l.note):''}</span></span></div>`).join('')||'<p class="mut">No deliveries yet.</p>');
   }
   if(p.error){$('sh-ret').innerHTML=''}
   else{
@@ -1772,6 +1847,50 @@ async function loadCharts(){
   if(d.error)return $('lc-body').innerHTML=`<p class="mut">${isNet(d.error)?'No signal. Charts need a connection.':esc(d.error.message)}</p>`;
   const A=LTCharts.aggregate(d.data||[],p.data||[],k.error?[]:(k.data||[]),R.from,R.to,x=>knownName(x.place_id,x.shop_name));
   LTCharts.render($('lc-body'),A,{});
+}
+
+
+/* ---------- reading an invoice photo: PSI numbers + "Customer O/N" ---------- */
+// Google returns the label column and the value column separately, so pair them by position:
+// the O/N value is the text level with the "Customer O/N" label, to its right.
+function parseInvoice(resp){
+  const text=(resp&&resp.fullTextAnnotation&&resp.fullTextAnnotation.text)||'';
+  const fix=v=>v.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1');
+  const W=((resp&&resp.textAnnotations)||[]).slice(1).map(w=>{const v=((w.boundingPoly||{}).vertices||[]).map(p=>({x:p.x||0,y:p.y||0}));const xs=v.map(p=>p.x),ys=v.map(p=>p.y);const y0=Math.min(...ys),y1=Math.max(...ys);return{t:String(w.description||''),x0:Math.min(...xs),x1:Math.max(...xs),y0,y1,cy:(y0+y1)/2,h:Math.max(1,y1-y0)}}).filter(w=>isFinite(w.cy));
+  const same=(a,b)=>Math.abs(a.cy-b.cy)<Math.max(a.h,b.h)*0.6;
+  // PSI words
+  const psis=[];
+  W.forEach((w,i)=>{
+    let m=w.t.match(/^P[S5][I1l|][:#\-‐-―]?([0-9OoIl]{3,})$/i);
+    if(m)return psis.push({psi:fix(m[1]),w});
+    if(/^P[S5][I1l|]$/i.test(w.t)){const nx=W.slice(i+1,i+4).find(x=>same(x,w)&&/^[0-9OoIl]{3,}$/.test(x.t));if(nx)psis.push({psi:fix(nx.t),w})}
+  });
+  // "Customer O/N" labels (O/N may come back as one word or as O / N)
+  const labels=[];
+  W.forEach((w,i)=>{
+    let end=null;
+    if(/^O\/N:?$/i.test(w.t))end=w;
+    else if(/^O$/i.test(w.t)&&W[i+1]&&W[i+1].t==='/'&&W[i+2]&&/^N:?$/i.test(W[i+2].t))end=W[i+2];
+    if(!end)return;
+    const cand=W.filter(x=>x!==w&&x!==end&&same(x,w)&&x.x0>end.x1+end.h*0.8).sort((a,b)=>a.x0-b.x0),vals=[];
+    // take the first run of words after the label; stop at a big gap or the next label (e.g. another invoice beside it)
+    for(const x of cand){if(/^(O|\/|N|O\/N:?|Customer)$/i.test(x.t))break;if(vals.length&&x.x0-vals[vals.length-1].x1>end.h*2.5)break;vals.push(x)}
+    const val=vals.map(x=>x.t).join(' ').replace(/\s+([\/\-])\s+/g,'$1').trim();
+    labels.push({w,val});
+  });
+  let out=[...new Map(psis.map(p=>[p.psi,p])).values()].map(p=>{
+    // the O/N on the same invoice: the nearest label below this PSI (or the only one)
+    let best=null;labels.forEach(l=>{const d=l.w.cy-p.w.cy;if(d<=-p.w.h||d>=p.w.h*14||l.w.x0>=p.w.x1)return;const sc=d+0.5*Math.abs(p.w.x0-l.w.x0);if(!best||sc<best.sc)best={sc,l}});
+    if(!best&&labels.length===1&&psis.length===1)best={l:labels[0]};
+    return{psi:p.psi,ref:best&&best.l.val?best.l.val.toUpperCase().slice(0,40):''};
+  });
+  // no word boxes? fall back to the plain text
+  if(!out.length){
+    out=[...new Set([...text.matchAll(/P[S5][I1l|]\s*[:#\-‐-―]?\s*([0-9OoIl]{3,})/gi)].map(m=>fix(m[1])))].map(psi=>({psi,ref:''}));
+    const m=text.match(/Customer\s*O\s*\/\s*N[ \t:]*([A-Z0-9][A-Z0-9 \-\/]{0,30})$/im);
+    if(out.length===1&&m)out[0].ref=m[1].trim().toUpperCase();
+  }
+  return out;
 }
 
 /* ---------- tabs ---------- */

@@ -52,3 +52,5 @@ table.st tfoot td{font-weight:700}
 }
 .boards .card>.row.sp:first-child>b{text-transform:none;letter-spacing:0;color:var(--ink);font-size:17px}
 .cpsi input{background:var(--card)}
+
+#bell.on{background:var(--acc);color:var(--on)}

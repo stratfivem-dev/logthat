@@ -251,9 +251,10 @@ $('send').onclick = async () => {
   const row = { user_id: driver, assigned_by: ME.id, shop_name: name, psi, note: $('cnote').value.trim() || null, sort_order: next };
   if (picked) Object.assign(row, { place_id: picked.place_id, address: picked.address, lat: picked.lat, lng: picked.lng });
   $('send').disabled = true;
-  const r = await sb.from('plan_stops').insert(row);
+  const r = await sb.from('plan_stops').insert(row).select('id').single();
   $('send').disabled = false;
   if (r.error) return toast(isNet(r.error) ? 'No signal. Try again.' : r.error.message);
+  if (r.data && r.data.id) pushCall({ action: 'stop', id: r.data.id }).catch(() => {}); // pops up on the driver's phone
   saveShop({ name, place_id: row.place_id, address: row.address, lat: row.lat, lng: row.lng });
   toast('Sent to ' + nameOf(driver) + ': ' + name);
   picked = null; $('cnote').value = ''; $('cpsi').value = ''; $('cpsichips').innerHTML = '';
@@ -352,9 +353,10 @@ $('fubody').onclick = async (e) => {
   if (b.dataset.fu === 'resend') return fuDriverDlg(x, 'Re-send this delivery', 'Send to driver', async (uid, note) => {
     const mx = await sb.from('plan_stops').select('sort_order').eq('user_id', uid).order('sort_order', { ascending: false }).limit(1);
     const row = { user_id: uid, assigned_by: ME.id, shop_name: x.shop_name, psi: x.psi || [], note: note || null, sort_order: mx.data && mx.data[0] ? mx.data[0].sort_order + 1 : 0, place_id: x.place_id || null, address: x.address || null, lat: x.lat ?? null, lng: x.lng ?? null, refs: x.refs || null, tags: x.tags || null };
-    let r = await sb.from('plan_stops').insert(row);
-    if (r.error && /tags|refs/.test(r.error.message)) { delete row.tags; delete row.refs; r = await sb.from('plan_stops').insert(row); }
+    let r = await sb.from('plan_stops').insert(row).select('id').single();
+    if (r.error && /tags|refs/.test(r.error.message)) { delete row.tags; delete row.refs; r = await sb.from('plan_stops').insert(row).select('id').single(); }
     if (r.error) return toast(isNet(r.error) ? 'No signal. Try again.' : r.error.message);
+    if (r.data && r.data.id) pushCall({ action: 'stop', id: r.data.id }).catch(() => {});
     await fuMark(x, 'resent', 'to ' + nameOf(uid)); done('Sent to ' + nameOf(uid) + '.');
   });
   if (b.dataset.fu === 'move') return fuDriverDlg(x, 'Move this stop', 'Move', async (uid, note) => {

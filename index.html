@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=30">
+<link rel="stylesheet" href="style.css?v=31">
 </head>
 <body>
 <main>
@@ -156,7 +156,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="charts.js?v=2"></script>
-<script src="chat.js?v=1"></script>
+<script src="chat.js?v=2"></script>
 <script>
 // Came from an emailed 'set your password' link?
 const AUTHLINK=/type=(recovery|invite|signup|magiclink)/.test(location.hash);
@@ -542,7 +542,7 @@ async function msgPushOn(){
   const reg=await navigator.serviceWorker.ready,{key}=await pushFn({action:'key'});
   const u8=s=>{const p=s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4);return Uint8Array.from(atob(p),c=>c.charCodeAt(0))};
   let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(key)});
-  await pushFn({action:'subscribe',sub:sub.toJSON(),prefs:{msg:true,chat:true},label:'Driver app'});
+  await pushFn({action:'subscribe',sub:sub.toJSON(),prefs:{msg:true,chat:true,stop:true},label:'Driver app'});
 }
 async function msgPushOff(){const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();if(sub){try{await pushFn({action:'unsubscribe',endpoint:sub.endpoint})}catch(e){}await sub.unsubscribe()}}
 function newStopAlert(row){beep();try{if(navigator.vibrate)navigator.vibrate([200,100,200])}catch(e){}toast('New delivery: '+row.shop_name,8000)}
@@ -786,7 +786,7 @@ function openSettings(){
    ${row('Count the drive back to base','',sw('s-bret',SET.base_return!==false))}
   </div>
   <div class="slabel">This device</div><div class="sgroup">
-   ${row('Chat notifications',canPushD()?'New chat messages pop up on this phone, even with the app closed. On iPhone, add the app to your Home Screen first.':'This browser can’t show pop-ups. New messages still show in Chats.',canPushD()?`<button class="g s" id="s-push">…</button>`:'')}
+   ${row('Phone notifications',canPushD()?'Chat messages and new deliveries from the counter pop up on this phone, even with the app closed. On iPhone, add the app to your Home Screen first.':'This browser can’t show pop-ups. New messages still show in Chats.',canPushD()?`<button class="g s" id="s-push">…</button>`:'')}
    ${row('Google key',localStorage.getItem('gmkey_team')?'Shared by your branch. Nothing to do.':gKey()?'A key is saved on this device':'Needed for search and the map',`<input class="sin" id="s-gkey" placeholder="${gKey()?'Replace key':'Paste key'}" autocomplete="off">`)}
   </div></div>
   <div class="sfoot"><button id="s-save" style="flex:1">Save</button><button class="g" id="s-out">Sign out</button></div></div>`;
@@ -813,7 +813,7 @@ function openSettings(){
   if($('s-push')){
     const lab=async()=>{let on=false;try{const reg=await navigator.serviceWorker.ready;on=!!(await reg.pushManager.getSubscription())&&Notification.permission==='granted'}catch(e){}$('s-push').textContent=on?'On · turn off':'Turn on';$('s-push').dataset.on=on?'1':''};
     lab();
-    $('s-push').onclick=async()=>{const b=$('s-push');b.disabled=true;try{if(b.dataset.on)await msgPushOff();else{await msgPushOn();toast('Done. New chat messages will pop up on this phone.')}}catch(e){toast(e.message||'Couldn’t turn on pop-ups.',9000)}b.disabled=false;lab()};
+    $('s-push').onclick=async()=>{const b=$('s-push');b.disabled=true;try{if(b.dataset.on)await msgPushOff();else{await msgPushOn();toast('Done. Chats and new deliveries will pop up on this phone.')}}catch(e){toast(e.message||'Couldn’t turn on pop-ups.',9000)}b.disabled=false;lab()};
   }
   ['p-theme','p-acc','p-size','p-addr','p-stock','p-nav','p-compact'].forEach(id=>$(id).addEventListener('change',()=>applyPrefs(readPrefs())));
   const sendNow=async(report,b)=>{if(!await saveSettings(false))return;b.disabled=true;const {data,error}=await sb.functions.invoke('send-log',{body:{report}});b.disabled=false;toast(error||(data&&data.error)?'Couldn’t send. Is the latest send-log function deployed?':data&&data.sent?'Sent to '+data.to.join(' and ')+'.':'Nothing was sent. Check email or Teams is on.',8000)};

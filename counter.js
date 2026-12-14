@@ -74,7 +74,7 @@ async function start() {
       isVisible: () => view === 'chat' && document.visibilityState === 'visible',
       onUnread: (n) => { $('chatn').textContent = n > 99 ? '99+' : n; $('chatn').classList.toggle('hide', !n); },
       onChange: msgLines,
-      onIncoming: (m, c) => { const t = '💬 ' + LTChat.nameOf(m.from_id) + (c && c.kind === 'group' ? ' · Everyone' : ''); toast(t + ': ' + String(m.body).slice(0, 90), 7000); if (!G.push && NOTE.on && NOTE.msg && window.Notification && Notification.permission === 'granted' && document.visibilityState !== 'visible') { try { const n = new Notification(t, { body: m.body, icon: 'icon-192.png', tag: 'chat-' + m.chat_id }); n.onclick = () => { window.focus(); openChatView(m.chat_id); n.close(); }; } catch (e) {} } } });
+      onIncoming: (m, c) => { const t = '💬 ' + LTChat.nameOf(m.from_id) + (c && c.kind === 'group' ? ' · Everyone' : ''); toast(t + ': ' + String(m.body).slice(0, 90), 7000); if (NOTE.msg) sysNote(t, String(m.body).slice(0, 180), 'chat-' + m.chat_id, '/counter#chat=' + m.chat_id); } });
     const h = location.hash.match(/^#chat=([\w-]+)/); if (h) { history.replaceState(null, '', location.pathname); openChatView(h[1]); }
     if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { const x = String((e.data && e.data.open) || '').match(/^#chat=([\w-]+)/); if (x) openChatView(x[1]); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && view === 'chat') LTChat.shown(); });
@@ -146,7 +146,7 @@ async function loadBoard() {
     const lastT = ds.length ? fmt(ds[ds.length - 1].delivered_at) : null;
     const km = KM[id];
 
-    return `<div class="card" style="--dc:${dr.color}"><div class="row sp"><b style="font-size:17px"><span class="dot"></span>${esc(nameOf(id))}</b><span class="row"><span class="mut">${ds.length} of ${total} done</span><button class="g s noprint" data-msg="${id}">💬 Message</button></span></div><div class="bar"><i style="width:${pct}%"></i></div>`
+    return `<div class="card" style="--dc:${dr.color}"><div class="bhead"><b><span class="dot"></span>${esc(nameOf(id))}</b><span class="mut">${ds.length} of ${total} done</span><button class="g s noprint" data-msg="${id}" title="Chat with ${esc(nameOf(id))}">💬 Message</button></div><div class="bar"><i style="width:${pct}%"></i></div>`
       + `<div class="msgline noprint hide" id="ml-${id}"></div>`
       + `<div class="kv"><span>✓ <b>${ok}</b></span>${bad ? `<span>✗ <b>${bad}</b></span>` : ''}<span>↩ <b>${pk.length}</b></span>${km ? `<span>🚗 <b>${kmf(km.km)}</b> km${km.est ? ' ≈' : ''}</span>` : ''}${lastT ? `<span>Last drop <b>${lastT}</b></span>` : ''}${CONF[id] ? `<span>✅ Run confirmed <b>${fmt(CONF[id].created_at)}</b></span>` : isToday && ps.length ? '<span>Run not confirmed yet</span>' : ''}</div>`
       + (ps.length ? `<div class="sec">Still to deliver · ${ps.length}</div>` + ps.map((x, i) => `<div class="ln"><span>${i + 1}. ${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}${x.assigned_by ? ' · from counter' : ''}</span></span><span class="row noprint"><button class="g s" data-ed="${x.id}">Edit</button><button class="g s" data-rm="${x.id}">Remove</button></span></div>`).join('') : '')
@@ -571,6 +571,16 @@ async function pushOff() {
   G.push = false;
 }
 function bellLabel() { const b = $('bell'); if (!b) return; const on = canPush() ? G.push : NOTE.on && window.Notification && Notification.permission === 'granted'; b.textContent = '⚙ Settings' + (on ? ' · 🔔' : ''); b.title = on ? 'Notifications are on' : 'Notifications are off'; }
+// Shows a system pop-up (bottom-right on Windows) when the counter page isn't the window you're looking at.
+// Uses the same tag as the push message, so you never get two of the same pop-up.
+async function sysNote(title, body, tag, url) {
+  if (document.visibilityState === 'visible' && document.hasFocus()) return;
+  if (!NOTE.on || !window.Notification || Notification.permission !== 'granted') return;
+  try {
+    const reg = SWR || (await navigator.serviceWorker.ready);
+    await reg.showNotification(title, { body, icon: 'icon-192.png', badge: 'favicon-32.png', tag, renotify: false, data: { url: url || '/counter' } });
+  } catch (e) { try { const n = new Notification(title, { body, icon: 'icon-192.png', tag }); n.onclick = () => { window.focus(); n.close(); }; } catch (x) {} }
+}
 function alertFor(kind, row) {
   if (!row || !ids().includes(row.user_id)) return;
   const who = nameOf(row.user_id);
@@ -582,9 +592,7 @@ function alertFor(kind, row) {
   else if (kind === 'run') { if (!NOTE.run) return; title = '🚚 ' + who + ' confirmed the run'; body = (row.stops || 0) + ' stop' + (row.stops === 1 ? '' : 's') + ', ' + (row.psis || 0) + ' PSI' + (row.psis === 1 ? '' : 's') + (Array.isArray(row.detail) ? ': ' + row.detail.map((x) => x.shop_name).join(', ') : ''); }
   else return;
   if (document.visibilityState === 'visible') toast(title + ' · ' + body, 7000);
-  if (G.push) return; // the push notification already pops up
-  if (!NOTE.on || !window.Notification || Notification.permission !== 'granted') return;
-  try { const n = new Notification(title, { body, icon: 'icon-192.png', tag: kind + ':' + (row.id || Date.now()) }); n.onclick = () => { window.focus(); n.close(); }; } catch (e) {}
+  sysNote(title, body, (kind === 'delivery' ? 'del-' : kind === 'return' ? 'ret-' : 'run-') + (row.id || Date.now()));
 }
 /* ---------- counter settings ---------- */
 let CSET = null, CLEVEL = null;
@@ -617,7 +625,9 @@ function openSettings() {
     <p class="mut" style="margin:0 0 4px;font-size:14px">${push ? 'Pop-ups on this device, even when the counter page is closed. Each computer or phone turns them on for itself.' : 'This browser can only show pop-ups while the counter page is open.'}</p>
     ${perm === 'unsupported' ? '<p class="bad">This browser can’t show notifications.</p>' : perm === 'denied' ? '<p class="bad">Notifications are blocked for this site. Click the 🔒 next to the web address, allow Notifications, then reload.</p>' : ''}
     ${sw('on', '<b>Notifications on</b>', on)}${sw('delivery', '✓ Each delivery', NOTE.delivery)}${sw('failed', '⚠️ Not delivered', NOTE.failed)}${sw('ret', '↩ Returns picked up', NOTE.ret)}${sw('run', '🚚 Run confirmed', NOTE.run)}${sw('msg', '💬 Chat messages', NOTE.msg)}
+    <div id="nt-stat" class="ntstat"></div>
     <button id="nt-test" class="g s" style="margin-top:8px">Send a test</button>
+    <details class="nthelp"><summary>No pop-up?</summary><ol><li>Windows: <b>Settings → System → Notifications</b>. Turn on <b>Google Chrome</b> (or Edge), and turn off <b>Do not disturb</b>.</li><li>In the browser, click the 🔒 next to logthat.xyz and set <b>Notifications</b> to Allow.</li><li>Turn <b>Notifications on</b> off and on again here, then Send a test.</li></ol></details>
     <div class="sec">You</div>
     <label class="mut">Your name</label><input id="cs-name" value="${esc((CSET && CSET.display_name) || me.display_name || '')}" placeholder="Shown to your team">
     <div class="sec">Look</div>
@@ -647,8 +657,18 @@ function openSettings() {
         NOTE.on = x.checked;
       } else { NOTE[k] = x.checked; if (push && G.push) await pushOn(); }
     } catch (e) { toast(e.message || 'Couldn’t change notifications.', 9000); if (k === 'on') x.checked = !x.checked; }
-    x.disabled = false; saveNote(); bellLabel();
+    x.disabled = false; saveNote(); bellLabel(); stat();
   }));
+  const stat = async () => {
+    const el = $('nt-stat'); if (!el) return;
+    if (!push) { el.innerHTML = ''; return; }
+    if (Notification.permission === 'denied') { el.innerHTML = '<span class="bad">✗ Blocked by the browser. See “No pop-up?” below.</span>'; return; }
+    let sub = null; try { const reg = SWR || (await navigator.serviceWorker.ready); sub = await reg.pushManager.getSubscription(); } catch (e) {}
+    if (!sub || !G.push) { el.innerHTML = '<span class="mut">Pop-ups are off on this computer.</span>'; return; }
+    try { const r = await pushCall({ action: 'status', endpoint: sub.endpoint }); el.innerHTML = r.ok ? '<span class="okk">✓ This computer gets pop-ups, even with the page closed.</span>' : '<span class="bad">This computer isn’t signed up any more. Turn Notifications on off and on again.</span>'; }
+    catch (e) { el.innerHTML = '<span class="bad">' + esc(/Unknown action/.test(e.message) ? 'Redeploy the push function in Supabase (the latest push.ts).' : e.message) + '</span>'; }
+  };
+  stat();
   $('nt-test').onclick = async () => {
     if (push) { if (!G.push) return toast('Turn notifications on first.'); try { const r = await pushCall({ action: 'test' }); toast(r.sent ? 'Test sent. It should pop up in a few seconds.' : 'No device signed up yet. Turn notifications off and on again.'); } catch (e) { toast(e.message, 9000); } return; }
     if (!(NOTE.on && Notification.permission === 'granted')) return toast('Turn notifications on first.');

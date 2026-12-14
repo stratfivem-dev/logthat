@@ -13,9 +13,10 @@ body.counter{padding:18px 0 32px}
 #cmap{height:calc(100vh - 210px);min-height:360px;border-radius:12px;margin-top:10px}
 @media(max-width:1400px){.clive{grid-template-columns:330px minmax(0,1fr)}.mapcard{grid-column:1/-1;position:static}#cmap{height:420px}}
 @media(max-width:860px){.clive{grid-template-columns:1fr}.cpsi input{width:140px}}
-.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;align-items:start}
+.boards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;align-items:start}
 .boards .card{margin:0;border-top:4px solid var(--dc,var(--acc))}
-.chiprow{display:flex;flex-wrap:wrap;gap:8px;max-height:150px;overflow:auto;margin-bottom:10px}
+.chiprow{display:flex;flex-wrap:wrap;gap:8px;max-height:132px;overflow:auto;margin-bottom:10px;padding:8px;border-radius:12px;background:var(--bg)}
+.chiprow:empty{display:none}
 .bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 10px}
 .bar>i{display:block;height:100%;background:var(--dc,var(--acc))}
 .ln{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
@@ -72,3 +73,18 @@ textarea#mg-b{width:100%;font:inherit;padding:10px 12px;border-radius:12px;borde
 .cchat{max-width:820px;margin:0 auto}
 .fucount{background:var(--acc)}
 #fucount{background:var(--warn)}
+
+/* board header: name, progress, message on one line */
+.bhead{display:flex;align-items:center;gap:10px}
+.bhead>b{font-size:17px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bhead>.mut{flex:none;font-size:14px}
+.bhead>button{flex:none}
+.cpsi input{width:240px}
+.ntstat{margin:8px 0 0;font-size:14px}
+.okk{color:#2f8a5a;font-weight:600}
+.nthelp{margin-top:8px;font-size:14px}
+.nthelp summary{cursor:pointer;color:var(--acc);font-weight:600}
+.nthelp ol{margin:6px 0 0;padding-left:20px;color:var(--mut)}
+.nthelp li{margin:4px 0}
+#day{width:160px!important}
+@media(max-width:1500px){.cpsi input{width:170px}.ctop{gap:8px}}

@@ -40,7 +40,9 @@ button:disabled{opacity:.5}
 .del{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0}
 dialog{border:0;border-radius:18px;background:var(--card);color:var(--ink);width:min(92vw,480px);padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
 dialog::backdrop{background:#0009}
-gmp-place-autocomplete{width:100%;margin-bottom:8px;color-scheme:light dark}
+gmp-place-autocomplete{width:100%;margin-bottom:8px;color-scheme:light}
+:root[data-theme=dark] gmp-place-autocomplete{color-scheme:dark}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) gmp-place-autocomplete{color-scheme:dark}}
 .iw{color:#101a19;font:14px/1.4 system-ui,sans-serif}
 
 /* Add a stop card */

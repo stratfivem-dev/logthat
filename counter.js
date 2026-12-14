@@ -27,7 +27,7 @@ const BUILTIN = { driver: { deliver: true, stock: true }, rep: { round: true, st
 const ROLEP = {};
 const permsOf = (m) => (m.role === 'custom' ? ROLEP[m.role_id] || {} : BUILTIN[m.role] || {});
 let ME = null, ALLM = [], MYT = [], TEAM = null, members = [], drivers = [], STOPS = [], DAYD = [], DAYP = [], KM = {};
-let MSGS = [], FOLLOW = { open: [], done: [] };
+let FOLLOW = { open: [], done: [] };
 let shops = [], stock = [], picked = null, G = {}, day = dstr(Date.now()), view = 'live', timer = null, map = null, mk = [], iw = null, selShop = null;
 const color = (uid) => (drivers.find((d) => d.user_id === uid) || {}).color || '#888';
 const nameOf = (uid) => { const m = members.find((x) => x.user_id === uid); return m ? m.display_name || 'Driver' : 'Driver'; };
@@ -69,6 +69,16 @@ async function start() {
   setInterval(rollDay, 60000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') rollDay(); });
   await loadTeam();
   loadCounterSettings();
+  if (window.LTChat) {
+    LTChat.init({ sb, me: ME.id, el: $('chatbox'), toast,
+      isVisible: () => view === 'chat' && document.visibilityState === 'visible',
+      onUnread: (n) => { $('chatn').textContent = n > 99 ? '99+' : n; $('chatn').classList.toggle('hide', !n); },
+      onChange: msgLines,
+      onIncoming: (m, c) => { const t = '💬 ' + LTChat.nameOf(m.from_id) + (c && c.kind === 'group' ? ' · Everyone' : ''); toast(t + ': ' + String(m.body).slice(0, 90), 7000); if (!G.push && NOTE.on && NOTE.msg && window.Notification && Notification.permission === 'granted' && document.visibilityState !== 'visible') { try { const n = new Notification(t, { body: m.body, icon: 'icon-192.png', tag: 'chat-' + m.chat_id }); n.onclick = () => { window.focus(); openChatView(m.chat_id); n.close(); }; } catch (e) {} } } });
+    const h = location.hash.match(/^#chat=([\w-]+)/); if (h) { history.replaceState(null, '', location.pathname); openChatView(h[1]); }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { const x = String((e.data && e.data.open) || '').match(/^#chat=([\w-]+)/); if (x) openChatView(x[1]); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && view === 'chat') LTChat.shown(); });
+  }
   const again = () => { clearTimeout(timer); timer = setTimeout(() => { loadBoard(); if (view === 'stats') loadStats(); loadFollow(); }, 600); };
   sb.channel('board')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'plan_stops' }, again)
@@ -76,12 +86,6 @@ async function start() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pickups' }, (p) => { again(); if (p.eventType === 'INSERT') alertFor('return', p.new); })
     .subscribe();
   // separate channel, so the live board keeps working even before run_events exists
-  // messages: a driver saw or answered
-  sb.channel('msgs').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, (p) => {
-    again();
-    const n = p.new, o = p.old || {};
-    if (p.eventType === 'UPDATE' && n && n.reply && n.reply !== o.reply && ids().includes(n.to_id)) alertFor('reply', n);
-  }).subscribe();
   sb.channel('runs').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'run_events' }, (p) => { again(); alertFor('run', p.new); }).subscribe();
   setInterval(loadBoard, 30000);
 }
@@ -110,7 +114,8 @@ const gKey = () => localStorage.getItem('gmkey_team') || localStorage.getItem('g
 document.querySelector('.ctabs').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return; view = b.dataset.v;
   document.querySelectorAll('.ctabs button').forEach((x) => x.classList.toggle('on', x === b));
-  ['live', 'stats', 'shops', 'charts', 'follow'].forEach((v) => $('v-' + v).classList.toggle('hide', v !== view));
+  ['live', 'stats', 'shops', 'charts', 'follow', 'chat'].forEach((v) => $('v-' + v).classList.toggle('hide', v !== view));
+  if (view === 'chat' && window.LTChat) LTChat.shown();
   if (view === 'charts') loadCharts(); if (view === 'follow') loadFollow();
   if (view === 'stats') loadStats(); if (view === 'shops') { loadStock().then(renderShopList); }
   if (view === 'live') renderMap();
@@ -120,19 +125,17 @@ document.querySelector('.ctabs').onclick = (e) => {
 async function loadBoard() {
   if (!drivers.length) { $('boards').innerHTML = '<div class="card"><p class="mut">No drivers in this branch yet. An admin can add them on the Admin page.</p></div>'; return; }
   const a = new Date(day + 'T00:00:00'), b = new Date(a.getTime() + 864e5);
-  const [s, d, p, k, ev, ms] = await Promise.all([
+  const [s, d, p, k, ev] = await Promise.all([
     sb.from('plan_stops').select('*').in('user_id', ids()).eq('done', false).order('sort_order').order('created_at'),
     sb.from('deliveries').select('*').in('user_id', ids()).gte('delivered_at', a.toISOString()).lt('delivered_at', b.toISOString()).order('delivered_at'),
     sb.from('pickups').select('*').in('user_id', ids()).gte('picked_at', a.toISOString()).lt('picked_at', b.toISOString()).order('picked_at'),
     sb.from('run_km').select('user_id,km,est').in('user_id', ids()).eq('day', day),
     sb.from('run_events').select('user_id,created_at,stops').in('user_id', ids()).gte('created_at', a.toISOString()).lt('created_at', b.toISOString()).order('created_at'),
-    sb.from('messages').select('*').in('to_id', ids()).gte('created_at', a.toISOString()).lt('created_at', b.toISOString()).order('created_at'),
   ]);
   const err = s.error || d.error || p.error; if (err) return toast(isNet(err) ? 'No signal. Showing the last update.' : err.message);
   STOPS = s.data || []; DAYD = d.data || []; DAYP = p.data || [];
   KM = Object.fromEntries((k.data || []).map((x) => [x.user_id, x]));
   const CONF = {}; ((ev && !ev.error && ev.data) || []).forEach((x) => { CONF[x.user_id] = x; }); G.CONF = CONF;
-  MSGS = (ms && !ms.error && ms.data) || []; G.msgErr = ms && ms.error ? ms.error.message : null;
   const isToday = day === dstr(Date.now());
   $('boards').innerHTML = drivers.map((dr) => {
     const id = dr.user_id;
@@ -142,20 +145,29 @@ async function loadBoard() {
     const total = ps.length + ds.length, pct = total ? Math.round((ds.length / total) * 100) : 0;
     const lastT = ds.length ? fmt(ds[ds.length - 1].delivered_at) : null;
     const km = KM[id];
-    const lm = MSGS.filter((x) => x.to_id === id).pop();
+
     return `<div class="card" style="--dc:${dr.color}"><div class="row sp"><b style="font-size:17px"><span class="dot"></span>${esc(nameOf(id))}</b><span class="row"><span class="mut">${ds.length} of ${total} done</span><button class="g s noprint" data-msg="${id}">💬 Message</button></span></div><div class="bar"><i style="width:${pct}%"></i></div>`
-      + (lm ? `<div class="msgline noprint">💬 <span>“${esc(lm.body)}” <span class="mut">${fmt(lm.created_at)} · ${lm.reply ? '</span><b>' + esc(lm.reply) + '</b>' : lm.seen_at ? 'seen ' + fmt(lm.seen_at) + '</span>' : 'not seen yet</span>'}</span></div>` : '')
+      + `<div class="msgline noprint hide" id="ml-${id}"></div>`
       + `<div class="kv"><span>✓ <b>${ok}</b></span>${bad ? `<span>✗ <b>${bad}</b></span>` : ''}<span>↩ <b>${pk.length}</b></span>${km ? `<span>🚗 <b>${kmf(km.km)}</b> km${km.est ? ' ≈' : ''}</span>` : ''}${lastT ? `<span>Last drop <b>${lastT}</b></span>` : ''}${CONF[id] ? `<span>✅ Run confirmed <b>${fmt(CONF[id].created_at)}</b></span>` : isToday && ps.length ? '<span>Run not confirmed yet</span>' : ''}</div>`
       + (ps.length ? `<div class="sec">Still to deliver · ${ps.length}</div>` + ps.map((x, i) => `<div class="ln"><span>${i + 1}. ${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}${x.assigned_by ? ' · from counter' : ''}</span></span><span class="row noprint"><button class="g s" data-ed="${x.id}">Edit</button><button class="g s" data-rm="${x.id}">Remove</button></span></div>`).join('') : '')
       + (ds.length ? `<div class="sec">Done</div>` + [...ds].reverse().map((l) => `<div class="ln"><span>${fmt(l.delivered_at)} · ${esc(l.shop_name)}<br>${l.status === 'failed' ? `<span class="bad">Not delivered · ${esc(l.reason || '')}</span>` : `<span class="mut">${esc(pf(l.psi, l.refs, l.tags))}${l.note ? ' · ' + esc(l.note) : ''}</span>`}</span></div>`).join('') : '')
       + (pk.length ? `<div class="sec">Returns</div>` + pk.map((x) => `<div class="ln"><span>↩ ${fmt(x.picked_at)} · ${esc(x.shop_name)}${x.note ? '<br><span class="mut">' + esc(x.note) + '</span>' : ''}</span>${x.photo_path ? `<button class="g s noprint" data-ph="${x.id}">📎 Photo</button>` : ''}</div>`).join('') : '')
       + (!ps.length && !ds.length && !pk.length ? `<p class="mut">${isToday ? 'Nothing yet today.' : 'Nothing on this day.'}</p>` : '') + '</div>';
   }).join('');
-  renderMap();
+  renderMap(); msgLines();
+}
+// last message in each driver's counter chat, on their board
+function msgLines() {
+  if (!window.LTChat) return;
+  drivers.forEach((d) => {
+    const el = $('ml-' + d.user_id); if (!el) return;
+    const m = LTChat.counterSummary(d.user_id); el.classList.toggle('hide', !m); if (!m) return;
+    el.innerHTML = `💬 <span><b>${esc(m.byDriver ? nameOf(d.user_id) : m.from === ME.id ? 'You' : m.fromName)}:</b> ${esc(m.body)} <span class="mut">${fmt(m.at)}${m.byDriver ? '' : m.driverRead ? ' · seen' : ' · not seen yet'}</span>${m.unread ? ` <span class="fucount">${m.unread}</span>` : ''}</span>`;
+  });
 }
 $('boards').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.msg) return msgDriver(b.dataset.msg);
+  if (b.dataset.msg) { document.querySelector('.ctabs [data-v=chat]').click(); return LTChat.openCounterFor(b.dataset.msg); }
   if (b.dataset.ed) return editStop(b.dataset.ed);
   if (b.dataset.ph) return showPhoto(DAYP.find((x) => x.id === b.dataset.ph));
   if (!b.dataset.rm) return;
@@ -163,31 +175,7 @@ $('boards').onclick = async (e) => {
   const r = await sb.from('plan_stops').delete().eq('id', b.dataset.rm);
   if (r.error) toast(r.error.message); else loadBoard();
 };
-/* ---------- messages to a driver ---------- */
-const QUICK = ['Call the counter when you can', 'Come back to the shop', 'Customer rang, they need it ASAP', 'Pick up a return from '];
-function msgDriver(uid) {
-  if (G.msgErr) return toast(/messages/.test(G.msgErr) ? 'Run counter-tools.sql in Supabase first, then messages will work.' : G.msgErr, 9000);
-  const th = MSGS.filter((x) => x.to_id === uid);
-  $('dlgbody').innerHTML = `<b style="font-size:18px">💬 Message ${esc(nameOf(uid))}</b>
-    <p class="mut" style="margin:4px 0 10px">Pops up on their phone. They can tap 👍 Got it or reply.</p>
-    ${th.length ? '<div class="msgth">' + th.map((x) => `<div class="msgb"><div>${esc(x.body)}</div><small class="mut">${fmt(x.created_at)} · ${esc(x.from_id === ME.id ? 'you' : nameOf(x.from_id))} · ${x.seen_at ? 'seen ' + fmt(x.seen_at) : 'not seen yet'}</small>${x.reply ? `<div class="msgr">${esc(x.reply)} <small class="mut">${x.replied_at ? fmt(x.replied_at) : ''}</small></div>` : ''}</div>`).join('') + '</div>' : ''}
-    <div class="chiprow" style="margin:8px 0">${QUICK.map((q, i) => `<button class="g s" data-qk="${i}">${esc(q.trim())}${q.endsWith(' ') ? '…' : ''}</button>`).join('')}</div>
-    <textarea id="mg-b" rows="3" maxlength="500" placeholder="Type a message"></textarea>
-    <div class="row" style="margin-top:10px"><button id="mg-ok" style="flex:1">Send</button><button class="g" id="mg-x">Close</button></div>`;
-  $('dlg').showModal();
-  $('dlgbody').querySelectorAll('[data-qk]').forEach((b) => (b.onclick = () => { const t = $('mg-b'); t.value = QUICK[b.dataset.qk]; t.focus(); t.setSelectionRange(t.value.length, t.value.length); }));
-  $('mg-x').onclick = () => $('dlg').close();
-  $('mg-ok').onclick = async () => {
-    const body = $('mg-b').value.trim(); if (!body) return toast('Type a message.');
-    $('mg-ok').disabled = true;
-    const r = await sb.from('messages').insert({ to_id: uid, body }).select().single();
-    $('mg-ok').disabled = false;
-    if (r.error) return toast(/messages/.test(r.error.message) ? 'Run counter-tools.sql in Supabase first.' : isNet(r.error) ? 'No signal. Not sent.' : r.error.message, 9000);
-    $('dlg').close(); toast('Sent to ' + nameOf(uid) + '.');
-    MSGS.push(r.data); loadBoard();
-    pushCall({ action: 'message', id: r.data.id }).catch(() => {}); // pop-up on their phone, if they turned it on
-  };
-}
+function openChatView(id) { document.querySelector('.ctabs [data-v=chat]').click(); LTChat.open(id); }
 async function showPhoto(x) {
   if (!x || !x.photo_path) return;
   const r = await sb.storage.from('invoices').createSignedUrl(x.photo_path, 3600);
@@ -559,7 +547,7 @@ const saveNote = () => { try { localStorage.setItem('cnotify', JSON.stringify(NO
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && window.Notification;
 let SWR = null;
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(async (r) => { SWR = r; try { G.push = !!(await r.pushManager.getSubscription()); } catch (e) {} bellLabel(); }).catch(() => {});
-const prefsOut = () => ({ delivery: NOTE.delivery, failed: NOTE.failed, ret: NOTE.ret, run: NOTE.run, msg: NOTE.msg });
+const prefsOut = () => ({ delivery: NOTE.delivery, failed: NOTE.failed, ret: NOTE.ret, run: NOTE.run, msg: NOTE.msg, chat: NOTE.msg });
 const u8 = (s) => { const p = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4); return Uint8Array.from(atob(p), (c) => c.charCodeAt(0)); };
 async function pushCall(body) {
   const { data, error } = await sb.functions.invoke('push', { body });
@@ -584,7 +572,6 @@ async function pushOff() {
 }
 function bellLabel() { const b = $('bell'); if (!b) return; const on = canPush() ? G.push : NOTE.on && window.Notification && Notification.permission === 'granted'; b.textContent = '⚙ Settings' + (on ? ' · 🔔' : ''); b.title = on ? 'Notifications are on' : 'Notifications are off'; }
 function alertFor(kind, row) {
-  if (kind === 'reply') { if (!row || row.from_id !== ME.id) return; row = { ...row, user_id: row.to_id }; }
   if (!row || !ids().includes(row.user_id)) return;
   const who = nameOf(row.user_id);
   let title, body;
@@ -592,7 +579,6 @@ function alertFor(kind, row) {
     if (row.status === 'failed') { if (!NOTE.failed) return; title = '⚠️ ' + who + ': not delivered'; body = row.shop_name + (row.reason ? ' · ' + row.reason : ''); }
     else { if (!NOTE.delivery) return; title = '✓ ' + who + ' delivered'; body = row.shop_name + ' · ' + pf(row.psi, row.refs, row.tags); }
   } else if (kind === 'return') { if (!NOTE.ret) return; title = '↩ ' + who + ': return picked up'; body = row.shop_name + (row.note ? ' · ' + row.note : ''); }
-  else if (kind === 'reply') { if (!NOTE.msg) return; title = '💬 ' + who + ' replied'; body = row.reply + ' · re: ' + String(row.body).slice(0, 60); }
   else if (kind === 'run') { if (!NOTE.run) return; title = '🚚 ' + who + ' confirmed the run'; body = (row.stops || 0) + ' stop' + (row.stops === 1 ? '' : 's') + ', ' + (row.psis || 0) + ' PSI' + (row.psis === 1 ? '' : 's') + (Array.isArray(row.detail) ? ': ' + row.detail.map((x) => x.shop_name).join(', ') : ''); }
   else return;
   if (document.visibilityState === 'visible') toast(title + ' · ' + body, 7000);
@@ -630,7 +616,7 @@ function openSettings() {
     <div class="sec">Notifications</div>
     <p class="mut" style="margin:0 0 4px;font-size:14px">${push ? 'Pop-ups on this device, even when the counter page is closed. Each computer or phone turns them on for itself.' : 'This browser can only show pop-ups while the counter page is open.'}</p>
     ${perm === 'unsupported' ? '<p class="bad">This browser can’t show notifications.</p>' : perm === 'denied' ? '<p class="bad">Notifications are blocked for this site. Click the 🔒 next to the web address, allow Notifications, then reload.</p>' : ''}
-    ${sw('on', '<b>Notifications on</b>', on)}${sw('delivery', '✓ Each delivery', NOTE.delivery)}${sw('failed', '⚠️ Not delivered', NOTE.failed)}${sw('ret', '↩ Returns picked up', NOTE.ret)}${sw('run', '🚚 Run confirmed', NOTE.run)}${sw('msg', '💬 Driver replies to your messages', NOTE.msg)}
+    ${sw('on', '<b>Notifications on</b>', on)}${sw('delivery', '✓ Each delivery', NOTE.delivery)}${sw('failed', '⚠️ Not delivered', NOTE.failed)}${sw('ret', '↩ Returns picked up', NOTE.ret)}${sw('run', '🚚 Run confirmed', NOTE.run)}${sw('msg', '💬 Chat messages', NOTE.msg)}
     <button id="nt-test" class="g s" style="margin-top:8px">Send a test</button>
     <div class="sec">You</div>
     <label class="mut">Your name</label><input id="cs-name" value="${esc((CSET && CSET.display_name) || me.display_name || '')}" placeholder="Shown to your team">
@@ -639,7 +625,7 @@ function openSettings() {
       <select id="cs-theme" style="width:auto;margin:0">${opt('auto', 'Theme: match computer', !L.theme || L.theme === 'auto')}${opt('light', 'Light', L.theme === 'light')}${opt('dark', 'Dark', L.theme === 'dark')}</select>
       <select id="cs-acc" style="width:auto;margin:0">${ACC.map(([k, l]) => opt(k, 'Colour: ' + l, (L.accent || 'blue') === k)).join('')}</select>
       <select id="cs-size" style="width:auto;margin:0">${opt('n', 'Text: normal', !L.size || L.size === 'n')}${opt('l', 'Large', L.size === 'l')}${opt('xl', 'Extra large', L.size === 'xl')}</select>
-      <select id="cs-view" style="width:auto;margin:0">${opt('live', 'Open on: Live', !L.view || L.view === 'live')}${opt('stats', 'Stats', L.view === 'stats')}${opt('shops', 'Stock & shops', L.view === 'shops')}${opt('charts', 'Charts', L.view === 'charts')}${opt('follow', 'Follow up', L.view === 'follow')}</select>
+      <select id="cs-view" style="width:auto;margin:0">${opt('live', 'Open on: Live', !L.view || L.view === 'live')}${opt('stats', 'Stats', L.view === 'stats')}${opt('shops', 'Stock & shops', L.view === 'shops')}${opt('charts', 'Charts', L.view === 'charts')}${opt('follow', 'Follow up', L.view === 'follow')}${opt('chat', 'Chats', L.view === 'chat')}</select>
     </div>
     <div class="sec">Account</div>
     <div class="row" style="flex-wrap:wrap;gap:8px">

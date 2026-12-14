@@ -67,3 +67,8 @@ textarea#mg-b{width:100%;font:inherit;padding:10px 12px;border-radius:12px;borde
 .fucount.hide{display:none}
 .ln.fu{align-items:center;gap:10px}
 .ln.fu .row{flex:none;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+
+/* chats */
+.cchat{max-width:820px;margin:0 auto}
+.fucount{background:var(--acc)}
+#fucount{background:var(--warn)}

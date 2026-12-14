@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Counter · logthat</title>
 <link rel="icon" href="favicon.ico" sizes="any">
-<link rel="stylesheet" href="style.css?v=28">
-<link rel="stylesheet" href="counter.css?v=8">
+<link rel="stylesheet" href="style.css?v=29">
+<link rel="stylesheet" href="counter.css?v=9">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 </head>
 <body class="counter">
@@ -29,7 +29,7 @@
       <h1>Counter</h1>
       <select id="team" class="hide" style="width:auto;margin:0"></select>
       <span class="mut" id="teamname"></span>
-      <div class="ctabs"><button class="g s on" data-v="live">Live</button><button class="g s" data-v="stats">Stats</button><button class="g s" data-v="shops">Stock &amp; shops</button><button class="g s" data-v="charts">Charts</button><button class="g s" data-v="follow">Follow up <span class="fucount hide" id="fucount"></span></button></div>
+      <div class="ctabs"><button class="g s on" data-v="live">Live</button><button class="g s" data-v="stats">Stats</button><button class="g s" data-v="shops">Stock &amp; shops</button><button class="g s" data-v="charts">Charts</button><button class="g s" data-v="follow">Follow up <span class="fucount hide" id="fucount"></span></button><button class="g s" data-v="chat">Chats <span class="fucount hide" id="chatn"></span></button></div>
       <span class="grow"></span>
       <div class="row cpsi"><input id="psiq" placeholder="Where’s my part?" title="PSI, order no., rego or shop" style="margin:0"><button class="g" id="psigo">Find</button></div>
       <input id="day" type="date" style="width:auto;margin:0">
@@ -89,6 +89,9 @@
       <div id="chbody"><p class="mut">Loading…</p></div>
     </div>
 
+    <!-- CHATS -->
+    <div id="v-chat" class="hide cchat"><div id="chatbox"></div></div>
+
     <!-- FOLLOW UP -->
     <div id="v-follow" class="hide">
       <div class="card">
@@ -113,6 +116,7 @@
 <dialog id="dlg"><div id="dlgbody"></div></dialog>
 <div class="toast" id="toast"></div>
 <script src="charts.js?v=2"></script>
-<script src="counter.js?v=16"></script>
+<script src="chat.js?v=1"></script>
+<script src="counter.js?v=17"></script>
 </body>
 </html>

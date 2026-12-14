@@ -1,4 +1,4 @@
-const C = 'dl-v35';
+const C = 'dl-v36';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
 self.addEventListener('fetch', (e) => {
@@ -16,7 +16,7 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-// Push notifications (counter page alerts). Shown even when the page is closed.
+// Push notifications (counter alerts, and counter messages to drivers). Shown even when the page is closed.
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { title: 'logthat', body: e.data ? e.data.text() : '' }; }

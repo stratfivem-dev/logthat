@@ -4,7 +4,7 @@ body.counter{padding:18px 0 32px}
 .ctop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px}
 .ctop h1{margin-right:4px}
 .ctop .grow{flex:1}
-.ctabs{display:flex;gap:6px}
+.ctabs{display:flex;gap:6px;flex-wrap:wrap}
 .ctabs button.on{background:var(--acc);color:var(--on)}
 .cpsi input{width:190px}
 .clive{display:grid;grid-template-columns:340px minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
@@ -54,3 +54,16 @@ table.st tfoot td{font-weight:700}
 .cpsi input{background:var(--card)}
 
 #bell.on{background:var(--acc);color:var(--on)}
+
+/* messages to drivers */
+.msgline{display:flex;gap:6px;align-items:baseline;margin:8px 0 2px;padding:8px 10px;border-radius:10px;background:var(--bg);font-size:14px}
+.msgth{display:flex;flex-direction:column;gap:8px;max-height:40vh;overflow:auto;margin-bottom:6px}
+.msgb{background:var(--bg);border-radius:12px;padding:8px 12px}
+.msgb small{display:block;margin-top:2px}
+.msgr{margin-top:6px;padding:6px 10px;border-radius:10px;background:var(--card);border-left:3px solid var(--acc);font-weight:600}
+textarea#mg-b{width:100%;font:inherit;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);resize:vertical;box-sizing:border-box}
+/* follow up */
+.fucount{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:var(--warn);color:#fff;font-size:12px;font-weight:700;line-height:18px;text-align:center;margin-left:4px}
+.fucount.hide{display:none}
+.ln.fu{align-items:center;gap:10px}
+.ln.fu .row{flex:none;flex-wrap:wrap;justify-content:flex-end;gap:6px}

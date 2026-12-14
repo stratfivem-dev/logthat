@@ -323,3 +323,9 @@ button.tall{width:100%;margin-top:10px;border-radius:12px}
 #stitems [data-mv]{min-width:44px;min-height:44px;margin-left:6px}
 #stitems [data-mv]:disabled{opacity:.35}
 .no-stock #streord{display:none!important}
+
+/* messages from the counter */
+#msgs{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+#msgs.hide{display:none}
+.msgcard{border-left:4px solid var(--acc)}
+.msgbody{font-size:17px;font-weight:600;margin:4px 0 10px;white-space:pre-wrap}

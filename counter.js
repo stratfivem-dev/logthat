@@ -27,6 +27,7 @@ const BUILTIN = { driver: { deliver: true, stock: true }, rep: { round: true, st
 const ROLEP = {};
 const permsOf = (m) => (m.role === 'custom' ? ROLEP[m.role_id] || {} : BUILTIN[m.role] || {});
 let ME = null, ALLM = [], MYT = [], TEAM = null, members = [], drivers = [], STOPS = [], DAYD = [], DAYP = [], KM = {};
+let MSGS = [], FOLLOW = { open: [], done: [] };
 let shops = [], stock = [], picked = null, G = {}, day = dstr(Date.now()), view = 'live', timer = null, map = null, mk = [], iw = null, selShop = null;
 const color = (uid) => (drivers.find((d) => d.user_id === uid) || {}).color || '#888';
 const nameOf = (uid) => { const m = members.find((x) => x.user_id === uid); return m ? m.display_name || 'Driver' : 'Driver'; };
@@ -68,13 +69,19 @@ async function start() {
   setInterval(rollDay, 60000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') rollDay(); });
   await loadTeam();
   loadCounterSettings();
-  const again = () => { clearTimeout(timer); timer = setTimeout(() => { loadBoard(); if (view === 'stats') loadStats(); }, 600); };
+  const again = () => { clearTimeout(timer); timer = setTimeout(() => { loadBoard(); if (view === 'stats') loadStats(); loadFollow(); }, 600); };
   sb.channel('board')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'plan_stops' }, again)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'deliveries' }, (p) => { again(); if (p.eventType === 'INSERT') alertFor('delivery', p.new); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pickups' }, (p) => { again(); if (p.eventType === 'INSERT') alertFor('return', p.new); })
     .subscribe();
   // separate channel, so the live board keeps working even before run_events exists
+  // messages: a driver saw or answered
+  sb.channel('msgs').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, (p) => {
+    again();
+    const n = p.new, o = p.old || {};
+    if (p.eventType === 'UPDATE' && n && n.reply && n.reply !== o.reply && ids().includes(n.to_id)) alertFor('reply', n);
+  }).subscribe();
   sb.channel('runs').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'run_events' }, (p) => { again(); alertFor('run', p.new); }).subscribe();
   setInterval(loadBoard, 30000);
 }
@@ -89,6 +96,7 @@ async function loadTeam() {
   await Promise.all([loadShops(), loadStock(), loadBoard()]);
   if (!G.started) { G.started = true; setupMaps(); }
   if (view === 'stats') loadStats(); if (view === 'shops') renderShopList(); if (view === 'charts') loadCharts();
+  loadFollow();
 }
 async function loadKey() {
   try {
@@ -102,8 +110,8 @@ const gKey = () => localStorage.getItem('gmkey_team') || localStorage.getItem('g
 document.querySelector('.ctabs').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return; view = b.dataset.v;
   document.querySelectorAll('.ctabs button').forEach((x) => x.classList.toggle('on', x === b));
-  ['live', 'stats', 'shops', 'charts'].forEach((v) => $('v-' + v).classList.toggle('hide', v !== view));
-  if (view === 'charts') loadCharts();
+  ['live', 'stats', 'shops', 'charts', 'follow'].forEach((v) => $('v-' + v).classList.toggle('hide', v !== view));
+  if (view === 'charts') loadCharts(); if (view === 'follow') loadFollow();
   if (view === 'stats') loadStats(); if (view === 'shops') { loadStock().then(renderShopList); }
   if (view === 'live') renderMap();
 };
@@ -112,17 +120,19 @@ document.querySelector('.ctabs').onclick = (e) => {
 async function loadBoard() {
   if (!drivers.length) { $('boards').innerHTML = '<div class="card"><p class="mut">No drivers in this branch yet. An admin can add them on the Admin page.</p></div>'; return; }
   const a = new Date(day + 'T00:00:00'), b = new Date(a.getTime() + 864e5);
-  const [s, d, p, k, ev] = await Promise.all([
+  const [s, d, p, k, ev, ms] = await Promise.all([
     sb.from('plan_stops').select('*').in('user_id', ids()).eq('done', false).order('sort_order').order('created_at'),
     sb.from('deliveries').select('*').in('user_id', ids()).gte('delivered_at', a.toISOString()).lt('delivered_at', b.toISOString()).order('delivered_at'),
     sb.from('pickups').select('*').in('user_id', ids()).gte('picked_at', a.toISOString()).lt('picked_at', b.toISOString()).order('picked_at'),
     sb.from('run_km').select('user_id,km,est').in('user_id', ids()).eq('day', day),
     sb.from('run_events').select('user_id,created_at,stops').in('user_id', ids()).gte('created_at', a.toISOString()).lt('created_at', b.toISOString()).order('created_at'),
+    sb.from('messages').select('*').in('to_id', ids()).gte('created_at', a.toISOString()).lt('created_at', b.toISOString()).order('created_at'),
   ]);
   const err = s.error || d.error || p.error; if (err) return toast(isNet(err) ? 'No signal. Showing the last update.' : err.message);
   STOPS = s.data || []; DAYD = d.data || []; DAYP = p.data || [];
   KM = Object.fromEntries((k.data || []).map((x) => [x.user_id, x]));
-  const CONF = {}; ((ev && !ev.error && ev.data) || []).forEach((x) => { CONF[x.user_id] = x; });
+  const CONF = {}; ((ev && !ev.error && ev.data) || []).forEach((x) => { CONF[x.user_id] = x; }); G.CONF = CONF;
+  MSGS = (ms && !ms.error && ms.data) || []; G.msgErr = ms && ms.error ? ms.error.message : null;
   const isToday = day === dstr(Date.now());
   $('boards').innerHTML = drivers.map((dr) => {
     const id = dr.user_id;
@@ -132,7 +142,9 @@ async function loadBoard() {
     const total = ps.length + ds.length, pct = total ? Math.round((ds.length / total) * 100) : 0;
     const lastT = ds.length ? fmt(ds[ds.length - 1].delivered_at) : null;
     const km = KM[id];
-    return `<div class="card" style="--dc:${dr.color}"><div class="row sp"><b style="font-size:17px"><span class="dot"></span>${esc(nameOf(id))}</b><span class="mut">${ds.length} of ${total} done</span></div><div class="bar"><i style="width:${pct}%"></i></div>`
+    const lm = MSGS.filter((x) => x.to_id === id).pop();
+    return `<div class="card" style="--dc:${dr.color}"><div class="row sp"><b style="font-size:17px"><span class="dot"></span>${esc(nameOf(id))}</b><span class="row"><span class="mut">${ds.length} of ${total} done</span><button class="g s noprint" data-msg="${id}">💬 Message</button></span></div><div class="bar"><i style="width:${pct}%"></i></div>`
+      + (lm ? `<div class="msgline noprint">💬 <span>“${esc(lm.body)}” <span class="mut">${fmt(lm.created_at)} · ${lm.reply ? '</span><b>' + esc(lm.reply) + '</b>' : lm.seen_at ? 'seen ' + fmt(lm.seen_at) + '</span>' : 'not seen yet</span>'}</span></div>` : '')
       + `<div class="kv"><span>✓ <b>${ok}</b></span>${bad ? `<span>✗ <b>${bad}</b></span>` : ''}<span>↩ <b>${pk.length}</b></span>${km ? `<span>🚗 <b>${kmf(km.km)}</b> km${km.est ? ' ≈' : ''}</span>` : ''}${lastT ? `<span>Last drop <b>${lastT}</b></span>` : ''}${CONF[id] ? `<span>✅ Run confirmed <b>${fmt(CONF[id].created_at)}</b></span>` : isToday && ps.length ? '<span>Run not confirmed yet</span>' : ''}</div>`
       + (ps.length ? `<div class="sec">Still to deliver · ${ps.length}</div>` + ps.map((x, i) => `<div class="ln"><span>${i + 1}. ${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}${x.assigned_by ? ' · from counter' : ''}</span></span><span class="row noprint"><button class="g s" data-ed="${x.id}">Edit</button><button class="g s" data-rm="${x.id}">Remove</button></span></div>`).join('') : '')
       + (ds.length ? `<div class="sec">Done</div>` + [...ds].reverse().map((l) => `<div class="ln"><span>${fmt(l.delivered_at)} · ${esc(l.shop_name)}<br>${l.status === 'failed' ? `<span class="bad">Not delivered · ${esc(l.reason || '')}</span>` : `<span class="mut">${esc(pf(l.psi, l.refs, l.tags))}${l.note ? ' · ' + esc(l.note) : ''}</span>`}</span></div>`).join('') : '')
@@ -143,6 +155,7 @@ async function loadBoard() {
 }
 $('boards').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.msg) return msgDriver(b.dataset.msg);
   if (b.dataset.ed) return editStop(b.dataset.ed);
   if (b.dataset.ph) return showPhoto(DAYP.find((x) => x.id === b.dataset.ph));
   if (!b.dataset.rm) return;
@@ -150,6 +163,31 @@ $('boards').onclick = async (e) => {
   const r = await sb.from('plan_stops').delete().eq('id', b.dataset.rm);
   if (r.error) toast(r.error.message); else loadBoard();
 };
+/* ---------- messages to a driver ---------- */
+const QUICK = ['Call the counter when you can', 'Come back to the shop', 'Customer rang, they need it ASAP', 'Pick up a return from '];
+function msgDriver(uid) {
+  if (G.msgErr) return toast(/messages/.test(G.msgErr) ? 'Run counter-tools.sql in Supabase first, then messages will work.' : G.msgErr, 9000);
+  const th = MSGS.filter((x) => x.to_id === uid);
+  $('dlgbody').innerHTML = `<b style="font-size:18px">💬 Message ${esc(nameOf(uid))}</b>
+    <p class="mut" style="margin:4px 0 10px">Pops up on their phone. They can tap 👍 Got it or reply.</p>
+    ${th.length ? '<div class="msgth">' + th.map((x) => `<div class="msgb"><div>${esc(x.body)}</div><small class="mut">${fmt(x.created_at)} · ${esc(x.from_id === ME.id ? 'you' : nameOf(x.from_id))} · ${x.seen_at ? 'seen ' + fmt(x.seen_at) : 'not seen yet'}</small>${x.reply ? `<div class="msgr">${esc(x.reply)} <small class="mut">${x.replied_at ? fmt(x.replied_at) : ''}</small></div>` : ''}</div>`).join('') + '</div>' : ''}
+    <div class="chiprow" style="margin:8px 0">${QUICK.map((q, i) => `<button class="g s" data-qk="${i}">${esc(q.trim())}${q.endsWith(' ') ? '…' : ''}</button>`).join('')}</div>
+    <textarea id="mg-b" rows="3" maxlength="500" placeholder="Type a message"></textarea>
+    <div class="row" style="margin-top:10px"><button id="mg-ok" style="flex:1">Send</button><button class="g" id="mg-x">Close</button></div>`;
+  $('dlg').showModal();
+  $('dlgbody').querySelectorAll('[data-qk]').forEach((b) => (b.onclick = () => { const t = $('mg-b'); t.value = QUICK[b.dataset.qk]; t.focus(); t.setSelectionRange(t.value.length, t.value.length); }));
+  $('mg-x').onclick = () => $('dlg').close();
+  $('mg-ok').onclick = async () => {
+    const body = $('mg-b').value.trim(); if (!body) return toast('Type a message.');
+    $('mg-ok').disabled = true;
+    const r = await sb.from('messages').insert({ to_id: uid, body }).select().single();
+    $('mg-ok').disabled = false;
+    if (r.error) return toast(/messages/.test(r.error.message) ? 'Run counter-tools.sql in Supabase first.' : isNet(r.error) ? 'No signal. Not sent.' : r.error.message, 9000);
+    $('dlg').close(); toast('Sent to ' + nameOf(uid) + '.');
+    MSGS.push(r.data); loadBoard();
+    pushCall({ action: 'message', id: r.data.id }).catch(() => {}); // pop-up on their phone, if they turned it on
+  };
+}
 async function showPhoto(x) {
   if (!x || !x.photo_path) return;
   const r = await sb.storage.from('invoices').createSignedUrl(x.photo_path, 3600);
@@ -276,40 +314,127 @@ async function dupCheck(psi) {
   return null;
 }
 
+/* ---------- follow up: couldn't deliver, and stops left over from earlier days ---------- */
+async function loadFollow() {
+  if (!drivers.length) return;
+  const since = new Date(Date.now() - 14 * 864e5).toISOString(), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  const [f, ok, l] = await Promise.all([
+    sb.from('deliveries').select('*').in('user_id', ids()).eq('status', 'failed').gte('delivered_at', since).order('delivered_at', { ascending: false }),
+    sb.from('deliveries').select('psi,delivered_at').in('user_id', ids()).neq('status', 'failed').gte('delivered_at', since),
+    sb.from('plan_stops').select('*').in('user_id', ids()).eq('done', false).lt('created_at', t0.toISOString()).order('created_at'),
+  ]);
+  if (f.error || l.error) return;
+  const items = [...(f.data || []).map((x) => ({ ...x, kind: 'failed', at: x.delivered_at })), ...(l.data || []).map((x) => ({ ...x, kind: 'left', at: x.created_at }))];
+  let fu = { data: [] };
+  if (items.length) fu = await sb.from('follow_ups').select('*').in('ref_id', items.map((x) => x.id));
+  G.fuErr = fu.error ? fu.error.message : null;
+  const dealt = new Map((fu.data || []).map((x) => [x.ref_id, x]));
+  // a PSI that failed and was delivered later is sorted already
+  const later = (x) => (x.psi || []).length && (ok.data || []).some((d) => d.delivered_at > x.delivered_at && (d.psi || []).some((n) => x.psi.map(Number).includes(Number(n))));
+  FOLLOW.open = items.filter((x) => !dealt.has(x.id) && !(x.kind === 'failed' && later(x)));
+  FOLLOW.done = items.filter((x) => dealt.has(x.id) || (x.kind === 'failed' && later(x))).map((x) => ({ ...x, fu: dealt.get(x.id) || { action: 'delivered later' } })).slice(0, 15);
+  const n = FOLLOW.open.length; $('fucount').textContent = n ? n : ''; $('fucount').classList.toggle('hide', !n);
+  if (view === 'follow') renderFollow();
+}
+const FU_L = { resent: 'Re-sent', moved: 'Moved', removed: 'Removed', closed: 'Done', kept: 'Left on the list', 'delivered later': 'Delivered later' };
+function renderFollow() {
+  const it = (x) => `<div class="ln fu"><span>${x.kind === 'failed' ? `⚠️ <b>Couldn’t deliver</b> · ${esc(x.shop_name)}<br><span class="mut">${fdate(x.at)} ${fmt(x.at)} · ${esc(nameOf(x.user_id))}${x.reason ? ' · ' + esc(x.reason) : ''} · ${esc(pf(x.psi, x.refs, x.tags))}</span>` : `⏳ <b>Still on ${esc(nameOf(x.user_id))}’s list</b> since ${fdate(x.at)} · ${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}</span>`}</span>
+    <span class="row noprint">${x.kind === 'failed' ? `<button class="g s" data-fu="resend" data-id="${x.id}">Re-send</button><button class="g s" data-fu="close" data-id="${x.id}">Done</button>` : `<button class="g s" data-fu="move" data-id="${x.id}">Move</button><button class="g s" data-fu="keep" data-id="${x.id}">Leave it</button><button class="g s" data-fu="remove" data-id="${x.id}">Remove</button>`}</span></div>`;
+  $('fubody').innerHTML = (G.fuErr ? `<p class="bad">${/follow_ups/.test(G.fuErr) ? 'Run counter-tools.sql in Supabase so you can mark these as dealt with.' : esc(G.fuErr)}</p>` : '')
+    + (FOLLOW.open.length ? FOLLOW.open.map(it).join('') : '<p class="mut">Nothing to follow up. Couldn’t-deliver stops and stops left over from earlier days show up here.</p>')
+    + (FOLLOW.done.length ? '<div class="sec">Dealt with</div>' + FOLLOW.done.map((x) => `<div class="ln"><span class="mut">${esc(x.shop_name)} · ${esc(nameOf(x.user_id))} · ${fdate(x.at)}</span><span class="mut">${esc(FU_L[x.fu.action] || x.fu.action)}${x.fu.note ? ' · ' + esc(x.fu.note) : ''}</span></div>`).join('') : '');
+}
+async function fuMark(x, action, note) {
+  const r = await sb.from('follow_ups').upsert({ ref_id: x.id, driver_id: x.user_id, action, note: note || null, done_by: ME.id }, { onConflict: 'ref_id' });
+  if (r.error) { toast(/follow_ups/.test(r.error.message) ? 'Run counter-tools.sql in Supabase first.' : isNet(r.error) ? 'No signal. Try again.' : r.error.message, 9000); return false; }
+  return true;
+}
+function fuDriverDlg(x, title, btn, cb) {
+  $('dlgbody').innerHTML = `<b style="font-size:18px">${esc(title)}</b><div class="mut" style="margin:2px 0 12px">${esc(x.shop_name)} · ${esc(pf(x.psi, x.refs, x.tags))}</div>
+    <div class="mut">Driver</div><select id="fu-dr">${drivers.map((d) => `<option value="${d.user_id}" ${d.user_id === x.user_id ? 'selected' : ''}>${esc(nameOf(d.user_id))}</option>`).join('')}</select>
+    <div class="mut">Note for the driver</div><input id="fu-note" value="${esc(x.note || '')}" placeholder="Optional">
+    <div class="row"><button id="fu-ok" style="flex:1">${esc(btn)}</button><button class="g" id="fu-x">Cancel</button></div>`;
+  $('dlg').showModal(); $('fu-x').onclick = () => $('dlg').close();
+  $('fu-ok').onclick = async () => { $('fu-ok').disabled = true; await cb($('fu-dr').value, $('fu-note').value.trim()); $('fu-ok').disabled = false; };
+}
+$('fubody').onclick = async (e) => {
+  const b = e.target.closest('[data-fu]'); if (!b) return;
+  const x = FOLLOW.open.find((y) => y.id === b.dataset.id); if (!x) return;
+  const done = (t) => { $('dlg').close(); toast(t); loadFollow(); loadBoard(); };
+  if (b.dataset.fu === 'resend') return fuDriverDlg(x, 'Re-send this delivery', 'Send to driver', async (uid, note) => {
+    const mx = await sb.from('plan_stops').select('sort_order').eq('user_id', uid).order('sort_order', { ascending: false }).limit(1);
+    const row = { user_id: uid, assigned_by: ME.id, shop_name: x.shop_name, psi: x.psi || [], note: note || null, sort_order: mx.data && mx.data[0] ? mx.data[0].sort_order + 1 : 0, place_id: x.place_id || null, address: x.address || null, lat: x.lat ?? null, lng: x.lng ?? null, refs: x.refs || null, tags: x.tags || null };
+    let r = await sb.from('plan_stops').insert(row);
+    if (r.error && /tags|refs/.test(r.error.message)) { delete row.tags; delete row.refs; r = await sb.from('plan_stops').insert(row); }
+    if (r.error) return toast(isNet(r.error) ? 'No signal. Try again.' : r.error.message);
+    await fuMark(x, 'resent', 'to ' + nameOf(uid)); done('Sent to ' + nameOf(uid) + '.');
+  });
+  if (b.dataset.fu === 'move') return fuDriverDlg(x, 'Move this stop', 'Move', async (uid, note) => {
+    const r = await sb.from('plan_stops').update({ user_id: uid, note: note || null }).eq('id', x.id);
+    if (r.error) return toast(isNet(r.error) ? 'No signal. Try again.' : r.error.message);
+    await fuMark(x, 'moved', 'to ' + nameOf(uid)); done('Moved to ' + nameOf(uid) + '.');
+  });
+  if (b.dataset.fu === 'remove') {
+    if (!confirm('Remove ' + x.shop_name + ' from ' + nameOf(x.user_id) + '’s list?')) return;
+    const r = await sb.from('plan_stops').delete().eq('id', x.id);
+    if (r.error) return toast(r.error.message);
+    await fuMark(x, 'removed'); return done('Removed.');
+  }
+  // Done / Leave it: optional note of what happened
+  $('dlgbody').innerHTML = `<b style="font-size:18px">${b.dataset.fu === 'keep' ? 'Leave it on the list' : 'Mark as done'}</b><div class="mut" style="margin:2px 0 12px">${esc(x.shop_name)}</div><input id="fu-n" placeholder="What happened? e.g. customer collected (optional)"><div class="row"><button id="fu-ok" style="flex:1">Save</button><button class="g" id="fu-x">Cancel</button></div>`;
+  $('dlg').showModal(); $('fu-x').onclick = () => $('dlg').close();
+  $('fu-ok').onclick = async () => { if (await fuMark(x, b.dataset.fu === 'keep' ? 'kept' : 'closed', $('fu-n').value.trim())) done('Saved.'); };
+};
+
 /* ---------- PSI lookup ---------- */
+// How far along a stop is, for "where's my part?" calls
+function minsPerStop(uid) {
+  const t = dstr(Date.now()), ts = DAYD.filter((x) => x.user_id === uid && dstr(x.delivered_at) === t).map((x) => new Date(x.delivered_at).getTime()).sort((a, b) => a - b);
+  const gaps = []; for (let i = 1; i < ts.length; i++) { const g = (ts[i] - ts[i - 1]) / 60000; if (g > 0 && g < 60) gaps.push(g); }
+  const avg = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : 12;
+  return Math.min(30, Math.max(5, Math.round(avg)));
+}
+function whereIs(x) {
+  const list = STOPS.filter((s) => s.user_id === x.user_id), k = list.findIndex((s) => s.id === x.id), who = nameOf(x.user_id);
+  const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  const old = x.created_at && new Date(x.created_at) < t0 ? ` · left over from ${fdate(x.created_at)}` : '';
+  const conf = G.CONF && G.CONF[x.user_id] && day === dstr(Date.now());
+  const pos = `stop ${k + 1} of ${list.length}`;
+  if (!conf) return { head: `On ${who}’s list, not left yet`, sub: pos + old };
+  const eta = (k + 1) * minsPerStop(x.user_id);
+  return { head: `On ${who}’s van · ${k === 0 ? 'next stop' : k + ' stop' + (k > 1 ? 's' : '') + ' before it'}`, sub: `${pos} · about ${eta < 60 ? eta + ' min' : Math.floor(eta / 60) + ' h ' + (eta % 60) + ' min'} (rough guess from today’s pace)${old}` };
+}
+const pendRow = (x) => { const w = whereIs(x); return `<div class="ln"><span>🚚 <b>${esc(w.head)}</b> · ${esc(x.shop_name)}<br><span class="mut">${esc(w.sub)} · ${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}</span></span></div>`; };
+const doneRow = (x) => `<div class="ln"><span>${x.status === 'failed' ? '⚠️ <b>Couldn’t deliver</b>' : '✓ <b>Delivered</b>'} to ${esc(x.shop_name)}<br><span class="mut">${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))}${x.status === 'failed' ? ' · ' + esc(x.reason || '') : ''} · ${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}</span></span></div>`;
 async function lookup() {
-  const raw = $('psiq').value.trim();
-  if (/[a-z]/i.test(raw.replace(/^psi[-\s]*/i, ''))) return lookupRef(raw);
-  const list = parsePsi(raw); if (!list.length) return toast('Type a PSI, order number or rego.');
+  const raw = $('psiq').value.trim(); if (!raw) return toast('Type a PSI, order no., rego or shop.');
+  const isText = /[a-z]/i.test(raw.replace(/^psi[-\s]*/i, ''));
+  const list = isText ? [] : parsePsi(raw); if (!isText && !list.length) return toast('Type a PSI, order no., rego or shop.');
   $('psigo').disabled = true;
-  const res = [];
-  for (const n of list.slice(0, 10)) {
-    const [d, s] = await Promise.all([
-      sb.from('deliveries').select('*').in('user_id', ids()).contains('psi', [n]).order('delivered_at', { ascending: false }).limit(10),
-      sb.from('plan_stops').select('*').in('user_id', ids()).contains('psi', [n]).eq('done', false),
+  let pend = [], done = [], err = null;
+  if (isText) {
+    const q = raw.toLowerCase(), like = '%' + q.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
+    const since = new Date(Date.now() - 14 * 864e5).toISOString();
+    pend = STOPS.filter((x) => String(x.shop_name || '').toLowerCase().includes(q) || Object.values(x.refs || {}).some((v) => String(v).toLowerCase().includes(q)) || Object.values(x.tags || {}).flat().some((v) => String(v).toLowerCase().includes(q)));
+    const [a, b] = await Promise.all([
+      sb.from('deliveries').select('*').in('user_id', ids()).ilike('ref_text', like).order('delivered_at', { ascending: false }).limit(20),
+      sb.from('deliveries').select('*').in('user_id', ids()).ilike('shop_name', like).gte('delivered_at', since).order('delivered_at', { ascending: false }).limit(20),
     ]);
-    if (d.error) { $('psigo').disabled = false; return toast(isNet(d.error) ? 'No signal.' : d.error.message); }
-    const rows = [
-      ...(s.data || []).map((x) => `<div class="ln"><span>⏳ <b>On ${esc(nameOf(x.user_id))}’s list</b> for ${esc(x.shop_name)}<br><span class="mut">Not delivered yet${x.note ? ' · ' + esc(x.note) : ''}</span></span></div>`),
-      ...(d.data || []).map((x) => `<div class="ln"><span>${x.status === 'failed' ? '⚠️ <b>Not delivered</b>' : '✓ <b>Delivered</b>'} to ${esc(x.shop_name)}<br><span class="mut">${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))}${x.status === 'failed' ? ' · ' + esc(x.reason || '') : ''}${x.note ? ' · ' + esc(x.note) : ''}</span></span></div>`),
-    ];
-    res.push(`<div class="sec">PSI-${n}</div>` + (rows.join('') || '<p class="mut">Not found. It hasn’t been logged in the app by anyone in this branch.</p>'));
+    err = b.error; const seen = new Set();
+    done = [...((a.error ? [] : a.data) || []), ...(b.data || [])].filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((x, y) => (x.delivered_at < y.delivered_at ? 1 : -1)).slice(0, 25);
+  } else {
+    pend = STOPS.filter((x) => (x.psi || []).map(Number).some((n) => list.includes(n)));
+    const rs = await Promise.all(list.slice(0, 10).map((n) => sb.from('deliveries').select('*').in('user_id', ids()).contains('psi', [n]).order('delivered_at', { ascending: false }).limit(10)));
+    err = (rs.find((x) => x.error) || {}).error; const seen = new Set();
+    done = rs.flatMap((x) => x.data || []).filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((x, y) => (x.delivered_at < y.delivered_at ? 1 : -1));
   }
   $('psigo').disabled = false;
-  $('dlgbody').innerHTML = `<b style="font-size:18px">PSI lookup</b>${res.join('')}<button class="g" id="lk-x" style="width:100%;margin-top:12px">Close</button>`;
+  if (err) return toast(isNet(err) ? 'No signal.' : err.message);
+  const body = (pend.length ? '<div class="sec">On the way</div>' + pend.map(pendRow).join('') : '') + (done.length ? '<div class="sec">Delivered or tried</div>' + done.map(doneRow).join('') : '');
+  $('dlgbody').innerHTML = `<b style="font-size:18px">Where’s “${esc(raw)}”?</b>${body || '<p class="mut">Not found. No one in this branch has it on a list or logged it.</p>'}<button class="g" id="lk-x" style="width:100%;margin-top:12px">Close</button>`;
   $('dlg').showModal(); $('lk-x').onclick = () => $('dlg').close();
 }
-async function lookupRef(q) {
-  $('psigo').disabled = true;
-  const like = '%' + q.toLowerCase().replace(/[\\%_]/g, (m) => '\\' + m) + '%';
-  const d = await sb.from('deliveries').select('*').in('user_id', ids()).ilike('ref_text', like).order('delivered_at', { ascending: false }).limit(30);
-  $('psigo').disabled = false;
-  if (d.error) return toast(/ref_text/.test(d.error.message) ? 'Run the latest SQL (order-numbers.sql) to search by order number.' : isNet(d.error) ? 'No signal.' : d.error.message, 9000);
-  const rows = (d.data || []).map((x) => `<div class="ln"><span>${x.status === 'failed' ? '⚠️ <b>Not delivered</b>' : '✓ <b>Delivered</b>'} to ${esc(x.shop_name)}<br><span class="mut">${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))} · ${esc(pf(x.psi, x.refs, x.tags))}</span></span></div>`).join('');
-  $('dlgbody').innerHTML = `<b style="font-size:18px">Order no. “${esc(q)}”</b>${rows || '<p class="mut">Not found.</p>'}<button class="g" id="lk-x" style="width:100%;margin-top:12px">Close</button>`;
-  $('dlg').showModal(); $('lk-x').onclick = () => $('dlg').close();
-}
-$('psigo').onclick = lookup; $('psiq').placeholder = 'PSI, order no. or rego'; $('psiq').onkeydown = (e) => { if (e.key === 'Enter') lookup(); };
+$('psigo').onclick = lookup; $('psiq').placeholder = 'Where’s my part?'; $('psiq').onkeydown = (e) => { if (e.key === 'Enter') lookup(); };
 
 /* ---------- stats ---------- */
 let STATS = null;
@@ -428,13 +553,13 @@ async function loadCharts() {
 /* ---------- notifications ---------- */
 // Real push notifications: they pop up on this computer (or phone) even when the counter page is closed.
 // Falls back to pop-ups while the page is open if the browser can't do push.
-let NOTE = { on: false, delivery: true, failed: true, ret: true, run: true };
+let NOTE = { on: false, delivery: true, failed: true, ret: true, run: true, msg: true };
 try { NOTE = { ...NOTE, ...JSON.parse(localStorage.getItem('cnotify') || '{}') }; } catch (e) {}
 const saveNote = () => { try { localStorage.setItem('cnotify', JSON.stringify(NOTE)); } catch (e) {} };
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && window.Notification;
 let SWR = null;
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(async (r) => { SWR = r; try { G.push = !!(await r.pushManager.getSubscription()); } catch (e) {} bellLabel(); }).catch(() => {});
-const prefsOut = () => ({ delivery: NOTE.delivery, failed: NOTE.failed, ret: NOTE.ret, run: NOTE.run });
+const prefsOut = () => ({ delivery: NOTE.delivery, failed: NOTE.failed, ret: NOTE.ret, run: NOTE.run, msg: NOTE.msg });
 const u8 = (s) => { const p = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4); return Uint8Array.from(atob(p), (c) => c.charCodeAt(0)); };
 async function pushCall(body) {
   const { data, error } = await sb.functions.invoke('push', { body });
@@ -459,6 +584,7 @@ async function pushOff() {
 }
 function bellLabel() { const b = $('bell'); if (!b) return; const on = canPush() ? G.push : NOTE.on && window.Notification && Notification.permission === 'granted'; b.textContent = '⚙ Settings' + (on ? ' · 🔔' : ''); b.title = on ? 'Notifications are on' : 'Notifications are off'; }
 function alertFor(kind, row) {
+  if (kind === 'reply') { if (!row || row.from_id !== ME.id) return; row = { ...row, user_id: row.to_id }; }
   if (!row || !ids().includes(row.user_id)) return;
   const who = nameOf(row.user_id);
   let title, body;
@@ -466,6 +592,7 @@ function alertFor(kind, row) {
     if (row.status === 'failed') { if (!NOTE.failed) return; title = '⚠️ ' + who + ': not delivered'; body = row.shop_name + (row.reason ? ' · ' + row.reason : ''); }
     else { if (!NOTE.delivery) return; title = '✓ ' + who + ' delivered'; body = row.shop_name + ' · ' + pf(row.psi, row.refs, row.tags); }
   } else if (kind === 'return') { if (!NOTE.ret) return; title = '↩ ' + who + ': return picked up'; body = row.shop_name + (row.note ? ' · ' + row.note : ''); }
+  else if (kind === 'reply') { if (!NOTE.msg) return; title = '💬 ' + who + ' replied'; body = row.reply + ' · re: ' + String(row.body).slice(0, 60); }
   else if (kind === 'run') { if (!NOTE.run) return; title = '🚚 ' + who + ' confirmed the run'; body = (row.stops || 0) + ' stop' + (row.stops === 1 ? '' : 's') + ', ' + (row.psis || 0) + ' PSI' + (row.psis === 1 ? '' : 's') + (Array.isArray(row.detail) ? ': ' + row.detail.map((x) => x.shop_name).join(', ') : ''); }
   else return;
   if (document.visibilityState === 'visible') toast(title + ' · ' + body, 7000);
@@ -503,7 +630,7 @@ function openSettings() {
     <div class="sec">Notifications</div>
     <p class="mut" style="margin:0 0 4px;font-size:14px">${push ? 'Pop-ups on this device, even when the counter page is closed. Each computer or phone turns them on for itself.' : 'This browser can only show pop-ups while the counter page is open.'}</p>
     ${perm === 'unsupported' ? '<p class="bad">This browser can’t show notifications.</p>' : perm === 'denied' ? '<p class="bad">Notifications are blocked for this site. Click the 🔒 next to the web address, allow Notifications, then reload.</p>' : ''}
-    ${sw('on', '<b>Notifications on</b>', on)}${sw('delivery', '✓ Each delivery', NOTE.delivery)}${sw('failed', '⚠️ Not delivered', NOTE.failed)}${sw('ret', '↩ Returns picked up', NOTE.ret)}${sw('run', '🚚 Run confirmed', NOTE.run)}
+    ${sw('on', '<b>Notifications on</b>', on)}${sw('delivery', '✓ Each delivery', NOTE.delivery)}${sw('failed', '⚠️ Not delivered', NOTE.failed)}${sw('ret', '↩ Returns picked up', NOTE.ret)}${sw('run', '🚚 Run confirmed', NOTE.run)}${sw('msg', '💬 Driver replies to your messages', NOTE.msg)}
     <button id="nt-test" class="g s" style="margin-top:8px">Send a test</button>
     <div class="sec">You</div>
     <label class="mut">Your name</label><input id="cs-name" value="${esc((CSET && CSET.display_name) || me.display_name || '')}" placeholder="Shown to your team">
@@ -512,7 +639,7 @@ function openSettings() {
       <select id="cs-theme" style="width:auto;margin:0">${opt('auto', 'Theme: match computer', !L.theme || L.theme === 'auto')}${opt('light', 'Light', L.theme === 'light')}${opt('dark', 'Dark', L.theme === 'dark')}</select>
       <select id="cs-acc" style="width:auto;margin:0">${ACC.map(([k, l]) => opt(k, 'Colour: ' + l, (L.accent || 'blue') === k)).join('')}</select>
       <select id="cs-size" style="width:auto;margin:0">${opt('n', 'Text: normal', !L.size || L.size === 'n')}${opt('l', 'Large', L.size === 'l')}${opt('xl', 'Extra large', L.size === 'xl')}</select>
-      <select id="cs-view" style="width:auto;margin:0">${opt('live', 'Open on: Live', !L.view || L.view === 'live')}${opt('stats', 'Stats', L.view === 'stats')}${opt('shops', 'Stock & shops', L.view === 'shops')}${opt('charts', 'Charts', L.view === 'charts')}</select>
+      <select id="cs-view" style="width:auto;margin:0">${opt('live', 'Open on: Live', !L.view || L.view === 'live')}${opt('stats', 'Stats', L.view === 'stats')}${opt('shops', 'Stock & shops', L.view === 'shops')}${opt('charts', 'Charts', L.view === 'charts')}${opt('follow', 'Follow up', L.view === 'follow')}</select>
     </div>
     <div class="sec">Account</div>
     <div class="row" style="flex-wrap:wrap;gap:8px">

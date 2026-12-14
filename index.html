@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#141516">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<link rel="stylesheet" href="style.css?v=27">
+<link rel="stylesheet" href="style.css?v=28">
 </head>
 <body>
 <main>
@@ -31,6 +31,8 @@
       <input id="keyin" placeholder="Paste key here">
       <button id="keysave" style="width:100%">Save key</button>
     </div>
+
+    <div id="msgs" class="hide"></div>
 
     <section id="v-run">
       <div class="card">
@@ -518,6 +520,41 @@ function beep(){
   if(!actx)return;
   [0,.3].forEach(t=>{const o=actx.createOscillator(),g=actx.createGain(),n=actx.currentTime+t;o.type='sine';o.frequency.value=880;g.gain.setValueAtTime(.001,n);g.gain.exponentialRampToValueAtTime(.4,n+.02);g.gain.exponentialRampToValueAtTime(.001,n+.22);o.connect(g);g.connect(actx.destination);o.start(n);o.stop(n+.25)});
 }
+/* ---------- messages from the counter ---------- */
+let MSGS=[];
+async function loadMsgs(){
+  if(!ME)return;
+  const r=await sb.from('messages').select('*').eq('to_id',ME).is('seen_at',null).order('created_at');
+  if(r.error)return;MSGS=r.data||[];renderMsgs();
+}
+function renderMsgs(){
+  const el=$('msgs');if(!el)return;
+  el.classList.toggle('hide',!MSGS.length);
+  el.innerHTML=MSGS.map(m=>`<div class="card msgcard"><div class="mut" style="font-size:13.5px">💬 Counter · ${fmt(m.created_at)}</div><div class="msgbody">${esc(m.body)}</div><div class="row"><button data-mok="${m.id}" style="flex:1">👍 Got it</button><button class="g" data-mrep="${m.id}">Reply</button></div></div>`).join('');
+}
+async function answerMsg(id,reply){
+  const now=new Date().toISOString();
+  const r=await sb.from('messages').update({seen_at:now,reply,replied_at:now}).eq('id',id);
+  if(r.error)return toast(isNet(r.error)?'No signal. Try again.':r.error.message);
+  MSGS=MSGS.filter(m=>m.id!==id);renderMsgs();toast('Sent to the counter.');
+  try{sb.functions.invoke('push',{body:{action:'reply',id}}).catch(()=>{})}catch(e){}
+}
+$('msgs').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.mok)return answerMsg(b.dataset.mok,'👍 Got it');
+  if(b.dataset.mrep){const v=await askText('Reply to the counter','','e.g. On my way, 10 min');if(v&&v.trim())answerMsg(b.dataset.mrep,v.trim().slice(0,300))}
+};
+// Pop-ups for counter messages on this phone (works with the app closed)
+const canPushD=()=>'serviceWorker' in navigator&&'PushManager' in window&&window.Notification;
+async function pushFn(body){const {data,error}=await sb.functions.invoke('push',{body});if(error){let m=error.message;try{const t=await error.context.json();m=t.error||m}catch(x){}throw new Error(m)}if(data&&data.error)throw new Error(data.error);return data}
+async function msgPushOn(){
+  if(Notification.permission!=='granted'&&(await Notification.requestPermission())!=='granted')throw new Error('Notifications weren’t allowed. Allow them for this site in your phone’s settings, then try again.');
+  const reg=await navigator.serviceWorker.ready,{key}=await pushFn({action:'key'});
+  const u8=s=>{const p=s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4);return Uint8Array.from(atob(p),c=>c.charCodeAt(0))};
+  let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(key)});
+  await pushFn({action:'subscribe',sub:sub.toJSON(),prefs:{msg:true},label:'Driver app'});
+}
+async function msgPushOff(){const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();if(sub){try{await pushFn({action:'unsubscribe',endpoint:sub.endpoint})}catch(e){}await sub.unsubscribe()}}
 function newStopAlert(row){beep();try{if(navigator.vibrate)navigator.vibrate([200,100,200])}catch(e){}toast('New delivery: '+row.shop_name,8000)}
 const reloadSoon=()=>{clearTimeout(reloadT);reloadT=setTimeout(loadStops,400)};
 async function listen(){
@@ -528,6 +565,8 @@ async function listen(){
     .on('postgres_changes',{event:'UPDATE',schema:'public',table:'plan_stops',filter:'user_id=eq.'+ME},p=>{if(!p.new||p.new.done||!p.new.assigned_by)return;const t=G.mySync&&G.mySync[p.new.id];if(t&&Date.now()-t<10000)return;delete drafts[p.new.id];saveDrafts();reloadSoon()})
     .on('postgres_changes',{event:'DELETE',schema:'public',table:'plan_stops'},reloadSoon)
     .subscribe();
+  sb.channel('mymsgs').on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'to_id=eq.'+ME},p=>{beep();try{if(navigator.vibrate)navigator.vibrate([200,100,200])}catch(e){}loadMsgs()}).subscribe();
+  loadMsgs();
 }
 
 /* ---------- my shops (quick list) ---------- */
@@ -758,6 +797,7 @@ function openSettings(){
    ${row('Count the drive back to base','',sw('s-bret',SET.base_return!==false))}
   </div>
   <div class="slabel">This device</div><div class="sgroup">
+   ${row('Messages from the counter',canPushD()?'Pop up on this phone, even with the app closed. On iPhone, add the app to your Home Screen first.':'This browser can’t show pop-ups. Messages still show at the top of the app.',canPushD()?`<button class="g s" id="s-push">…</button>`:'')}
    ${row('Google key',localStorage.getItem('gmkey_team')?'Shared by your branch. Nothing to do.':gKey()?'A key is saved on this device':'Needed for search and the map',`<input class="sin" id="s-gkey" placeholder="${gKey()?'Replace key':'Paste key'}" autocomplete="off">`)}
   </div></div>
   <div class="sfoot"><button id="s-save" style="flex:1">Save</button><button class="g" id="s-out">Sign out</button></div></div>`;
@@ -781,6 +821,11 @@ function openSettings(){
   $('s-save').onclick=()=>saveSettings(true);
   $('s-out').onclick=signOut;
   $('s-pw').onclick=()=>setPassword(false);
+  if($('s-push')){
+    const lab=async()=>{let on=false;try{const reg=await navigator.serviceWorker.ready;on=!!(await reg.pushManager.getSubscription())&&Notification.permission==='granted'}catch(e){}$('s-push').textContent=on?'On · turn off':'Turn on';$('s-push').dataset.on=on?'1':''};
+    lab();
+    $('s-push').onclick=async()=>{const b=$('s-push');b.disabled=true;try{if(b.dataset.on)await msgPushOff();else{await msgPushOn();toast('Done. Counter messages will pop up on this phone.')}}catch(e){toast(e.message||'Couldn’t turn on pop-ups.',9000)}b.disabled=false;lab()};
+  }
   ['p-theme','p-acc','p-size','p-addr','p-stock','p-nav','p-compact'].forEach(id=>$(id).addEventListener('change',()=>applyPrefs(readPrefs())));
   const sendNow=async(report,b)=>{if(!await saveSettings(false))return;b.disabled=true;const {data,error}=await sb.functions.invoke('send-log',{body:{report}});b.disabled=false;toast(error||(data&&data.error)?'Couldn’t send. Is the latest send-log function deployed?':data&&data.sent?'Sent to '+data.to.join(' and ')+'.':'Nothing was sent. Check email or Teams is on.',8000)};
   $('s-nowk').onclick=e=>sendNow('weekly',e.target);$('s-nomo').onclick=e=>sendNow('monthly',e.target);
@@ -2016,7 +2061,7 @@ async function loadCharts(){
 // What Google read from the last photo, so a missed O/N can be checked (and screenshotted to fix the reader).
 function showScan(){
   $('dlgbody').onclick=null;
-  $('dlgbody').innerHTML=`<b style="font-size:18px">What the camera read</b><p class="mut" style="margin:4px 0 10px">The text Google found in your last photo, line by line.</p><pre style="white-space:pre-wrap;max-height:55vh;overflow:auto;background:var(--soft,#f2f3f5);padding:10px;border-radius:10px;font-size:13px">${esc(G.lastScan||'Nothing read yet.')}</pre><div class="row" style="margin-top:12px"><button id="sc-x" style="flex:1">Close</button></div>`;
+  $('dlgbody').innerHTML=`<b style="font-size:18px">What the camera read</b><p class="mut" style="margin:4px 0 10px">The text Google found in your last photo, line by line.</p><pre style="white-space:pre-wrap;max-height:55vh;overflow:auto;background:var(--bg);padding:10px;border-radius:10px;font-size:13px">${esc(G.lastScan||'Nothing read yet.')}</pre><div class="row" style="margin-top:12px"><button id="sc-x" style="flex:1">Close</button></div>`;
   $('dlg').showModal();$('sc-x').onclick=()=>$('dlg').close();
 }
 function parseInvoice(resp){

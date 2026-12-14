@@ -305,3 +305,21 @@ button.tall{width:100%;margin-top:10px;border-radius:12px}
 @media(max-width:560px){.top .grow{display:none}.top{justify-content:flex-end}}
 /* people without "Edit stock" see stock but can't change it */
 .no-stock #staddshop,.no-stock #stitems [data-qm],.no-stock #stitems [data-qp],.no-stock #stitems [data-qe],.no-stock #stnew,.no-stock #sttgt,.no-stock #sthave,.no-stock #stadd,.no-stock #ststop,.no-stock #stfull{display:none!important}
+
+/* quick tags on a PSI */
+.chip .chipt .tg{flex:none;font-size:12px;font-weight:700;color:var(--mut);background:var(--card);border-radius:8px;padding:4px 8px}
+.chip .chipt .tg-u{color:var(--warn);background:var(--warnbg)}
+.tagpick{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.tagpick button{min-height:40px;padding:0 16px}
+.tagpick button.on{background:var(--acc);color:var(--on)}
+.tagpick button[data-tg="URGENT"].on{background:var(--warn);color:#fff}
+.tgl{font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 6px;background:var(--accbg);color:var(--acc);margin-left:4px;white-space:nowrap}
+.tgl.tg-u{background:var(--warnbg);color:var(--warn)}
+.chip .chipt{overflow:hidden}
+.chip .chipt .tg{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* stock reorder */
+#streord.on{background:var(--acc);color:var(--on)}
+#stitems [data-mv]{min-width:44px;min-height:44px;margin-left:6px}
+#stitems [data-mv]:disabled{opacity:.35}
+.no-stock #streord{display:none!important}

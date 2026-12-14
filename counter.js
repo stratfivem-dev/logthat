@@ -5,7 +5,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const fdate = (t) => new Date(t).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short' });
 const dstr = (d) => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
-const pf = (a, refs) => (a && a.length ? a.map((n) => 'PSI-' + n + (refs && refs[n] ? ' (' + refs[n] + ')' : '')).join(', ') : 'No PSI');
+const pf = (a, refs, tags) => (a && a.length ? a.map((n) => 'PSI-' + n + (refs && refs[n] ? ' (' + refs[n] + ')' : '') + (tags && tags[n] && tags[n].length ? ' [' + tags[n].join(', ') + ']' : '')).join(', ') : 'No PSI');
 const isNet = (e) => !navigator.onLine || /fetch|network|load failed|timeout|offline/i.test(String((e && e.message) || e));
 const kmf = (n) => (Math.round(n * 10) / 10).toLocaleString('en-NZ', { maximumFractionDigits: 1 });
 const COLORS = ['#3d6ea6', '#c0562b', '#2f8a5a', '#8a4fb3', '#b38a1f', '#1f8a8a', '#b33b6a', '#5a6b7a'];
@@ -134,8 +134,8 @@ async function loadBoard() {
     const km = KM[id];
     return `<div class="card" style="--dc:${dr.color}"><div class="row sp"><b style="font-size:17px"><span class="dot"></span>${esc(nameOf(id))}</b><span class="mut">${ds.length} of ${total} done</span></div><div class="bar"><i style="width:${pct}%"></i></div>`
       + `<div class="kv"><span>✓ <b>${ok}</b></span>${bad ? `<span>✗ <b>${bad}</b></span>` : ''}<span>↩ <b>${pk.length}</b></span>${km ? `<span>🚗 <b>${kmf(km.km)}</b> km${km.est ? ' ≈' : ''}</span>` : ''}${lastT ? `<span>Last drop <b>${lastT}</b></span>` : ''}${CONF[id] ? `<span>✅ Run confirmed <b>${fmt(CONF[id].created_at)}</b></span>` : isToday && ps.length ? '<span>Run not confirmed yet</span>' : ''}</div>`
-      + (ps.length ? `<div class="sec">Still to deliver · ${ps.length}</div>` + ps.map((x, i) => `<div class="ln"><span>${i + 1}. ${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi, x.refs))}${x.note ? ' · ' + esc(x.note) : ''}${x.assigned_by ? ' · from counter' : ''}</span></span><span class="row noprint"><button class="g s" data-ed="${x.id}">Edit</button><button class="g s" data-rm="${x.id}">Remove</button></span></div>`).join('') : '')
-      + (ds.length ? `<div class="sec">Done</div>` + [...ds].reverse().map((l) => `<div class="ln"><span>${fmt(l.delivered_at)} · ${esc(l.shop_name)}<br>${l.status === 'failed' ? `<span class="bad">Not delivered · ${esc(l.reason || '')}</span>` : `<span class="mut">${esc(pf(l.psi, l.refs))}${l.note ? ' · ' + esc(l.note) : ''}</span>`}</span></div>`).join('') : '')
+      + (ps.length ? `<div class="sec">Still to deliver · ${ps.length}</div>` + ps.map((x, i) => `<div class="ln"><span>${i + 1}. ${esc(x.shop_name)}<br><span class="mut">${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}${x.assigned_by ? ' · from counter' : ''}</span></span><span class="row noprint"><button class="g s" data-ed="${x.id}">Edit</button><button class="g s" data-rm="${x.id}">Remove</button></span></div>`).join('') : '')
+      + (ds.length ? `<div class="sec">Done</div>` + [...ds].reverse().map((l) => `<div class="ln"><span>${fmt(l.delivered_at)} · ${esc(l.shop_name)}<br>${l.status === 'failed' ? `<span class="bad">Not delivered · ${esc(l.reason || '')}</span>` : `<span class="mut">${esc(pf(l.psi, l.refs, l.tags))}${l.note ? ' · ' + esc(l.note) : ''}</span>`}</span></div>`).join('') : '')
       + (pk.length ? `<div class="sec">Returns</div>` + pk.map((x) => `<div class="ln"><span>↩ ${fmt(x.picked_at)} · ${esc(x.shop_name)}${x.note ? '<br><span class="mut">' + esc(x.note) + '</span>' : ''}</span>${x.photo_path ? `<button class="g s noprint" data-ph="${x.id}">📎 Photo</button>` : ''}</div>`).join('') : '')
       + (!ps.length && !ds.length && !pk.length ? `<p class="mut">${isToday ? 'Nothing yet today.' : 'Nothing on this day.'}</p>` : '') + '</div>';
   }).join('');
@@ -185,8 +185,8 @@ function renderMap() {
     m.addListener('click', () => { iw.setContent(`<div class="iw">${html}</div>`); iw.open({ map, anchor: m }); });
     mk.push(m); bounds.extend(pos); n++;
   };
-  DAYD.forEach((l) => add(l, true, `<b>${esc(l.shop_name)}</b><br>${esc(nameOf(l.user_id))} · ${fmt(l.delivered_at)}<br>${l.status === 'failed' ? 'Not delivered · ' + esc(l.reason || '') : esc(pf(l.psi, l.refs))}`));
-  if (day === dstr(Date.now())) STOPS.forEach((x) => add(x, false, `<b>${esc(x.shop_name)}</b><br>${esc(nameOf(x.user_id))} · still to deliver<br>${esc(pf(x.psi, x.refs))}`));
+  DAYD.forEach((l) => add(l, true, `<b>${esc(l.shop_name)}</b><br>${esc(nameOf(l.user_id))} · ${fmt(l.delivered_at)}<br>${l.status === 'failed' ? 'Not delivered · ' + esc(l.reason || '') : esc(pf(l.psi, l.refs, l.tags))}`));
+  if (day === dstr(Date.now())) STOPS.forEach((x) => add(x, false, `<b>${esc(x.shop_name)}</b><br>${esc(nameOf(x.user_id))} · still to deliver<br>${esc(pf(x.psi, x.refs, x.tags))}`));
   if (n > 1) map.fitBounds(bounds, 50); else if (n) { map.setCenter(bounds.getCenter()); map.setZoom(15); }
   $('mapnote').textContent = n ? n + ' pin' + (n > 1 ? 's' : '') : 'No pins yet';
 }
@@ -305,7 +305,7 @@ async function lookupRef(q) {
   const d = await sb.from('deliveries').select('*').in('user_id', ids()).ilike('ref_text', like).order('delivered_at', { ascending: false }).limit(30);
   $('psigo').disabled = false;
   if (d.error) return toast(/ref_text/.test(d.error.message) ? 'Run the latest SQL (order-numbers.sql) to search by order number.' : isNet(d.error) ? 'No signal.' : d.error.message, 9000);
-  const rows = (d.data || []).map((x) => `<div class="ln"><span>${x.status === 'failed' ? '⚠️ <b>Not delivered</b>' : '✓ <b>Delivered</b>'} to ${esc(x.shop_name)}<br><span class="mut">${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))} · ${esc(pf(x.psi, x.refs))}</span></span></div>`).join('');
+  const rows = (d.data || []).map((x) => `<div class="ln"><span>${x.status === 'failed' ? '⚠️ <b>Not delivered</b>' : '✓ <b>Delivered</b>'} to ${esc(x.shop_name)}<br><span class="mut">${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))} · ${esc(pf(x.psi, x.refs, x.tags))}</span></span></div>`).join('');
   $('dlgbody').innerHTML = `<b style="font-size:18px">Order no. “${esc(q)}”</b>${rows || '<p class="mut">Not found.</p>'}<button class="g" id="lk-x" style="width:100%;margin-top:12px">Close</button>`;
   $('dlg').showModal(); $('lk-x').onclick = () => $('dlg').close();
 }
@@ -349,7 +349,7 @@ $('csv').onclick = () => {
   if (!STATS) return;
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const rows = STATS.d.filter((x) => new Date(x.delivered_at) >= STATS.m0);
-  const csv = '﻿Date,Time,Driver,Shop,Address,Status,PSI,Customer O/N,Reason,Note\n' + rows.map((l) => { const d = new Date(l.delivered_at); return [dstr(d), d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), nameOf(l.user_id), l.shop_name, l.address, l.status === 'failed' ? 'Not delivered' : 'Delivered', (l.psi || []).map((n) => 'PSI-' + n).join(' '), Object.entries(l.refs || {}).map(([n, v]) => 'PSI-' + n + ': ' + v).join('; '), l.reason, l.note].map(q).join(','); }).join('\n');
+  const csv = '﻿Date,Time,Driver,Shop,Address,Status,PSI,Customer O/N,Tags,Reason,Note\n' + rows.map((l) => { const d = new Date(l.delivered_at); return [dstr(d), d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), nameOf(l.user_id), l.shop_name, l.address, l.status === 'failed' ? 'Not delivered' : 'Delivered', (l.psi || []).map((n) => 'PSI-' + n).join(' '), Object.entries(l.refs || {}).map(([n, v]) => 'PSI-' + n + ': ' + v).join('; '), Object.entries(l.tags || {}).map(([n, v]) => 'PSI-' + n + ': ' + v.join(', ')).join('; '), l.reason, l.note].map(q).join(','); }).join('\n');
   const u = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), a = document.createElement('a');
   a.href = u; a.download = 'branch_deliveries_' + dstr(STATS.m0).slice(0, 7) + '.csv'; a.click(); URL.revokeObjectURL(u);
 };
@@ -371,7 +371,9 @@ $('sfilter').oninput = renderShopList; $('sview').onchange = renderShopList;
 $('slist').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; selShop = G.slist.get(b.dataset.k); renderShopList(); openShop(); };
 async function openShop() {
   const s = selShop; if (!s) return;
-  const items = stock.filter((i) => i.shop_key === s.key), low = lowOf(s.key);
+  const when = (i) => (i.created_at ? new Date(i.created_at).getTime() : 9e15);
+  // same order the driver/rep set in the app
+  const items = stock.filter((i) => i.shop_key === s.key).sort((a, b) => (a.sort_order != null && b.sort_order != null && a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.sort_order != null && b.sort_order == null ? -1 : a.sort_order == null && b.sort_order != null ? 1 : when(a) - when(b))), low = lowOf(s.key);
   const pl = s.place_id || (shops.find((x) => x.key === s.key) || {}).place_id;
   $('spanel').innerHTML = `<div class="row sp"><b style="font-size:19px">${esc(s.name)}</b><button class="g s" id="sp-copy" ${low.length ? '' : 'disabled'}>Copy needs</button></div>
     <div class="sec">Stock</div>${items.length ? (low.length ? `<p><b class="need">Needs ${low.length}:</b> ${low.map((i) => esc(nf(i.target - i.have)) + ' × ' + esc(i.item)).join(', ')}</p>` : '<p class="mut">✓ Everything OK.</p>') +
@@ -386,7 +388,7 @@ async function openShop() {
   ]);
   if (selShop !== s) return;
   G.sret = p.data || [];
-  $('sp-del').innerHTML = (d.data || []).map((x) => `<div class="ln"><span>${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))}<br>${x.status === 'failed' ? `<span class="bad">Not delivered · ${esc(x.reason || '')}</span>` : `<span class="mut">${esc(pf(x.psi, x.refs))}${x.note ? ' · ' + esc(x.note) : ''}</span>`}</span></div>`).join('') || '<p class="mut">None yet.</p>';
+  $('sp-del').innerHTML = (d.data || []).map((x) => `<div class="ln"><span>${fdate(x.delivered_at)} ${fmt(x.delivered_at)} · ${esc(nameOf(x.user_id))}<br>${x.status === 'failed' ? `<span class="bad">Not delivered · ${esc(x.reason || '')}</span>` : `<span class="mut">${esc(pf(x.psi, x.refs, x.tags))}${x.note ? ' · ' + esc(x.note) : ''}</span>`}</span></div>`).join('') || '<p class="mut">None yet.</p>';
   $('sp-ret').innerHTML = G.sret.map((x) => `<div class="ln"><span>${fdate(x.picked_at)} · ${esc(nameOf(x.user_id))}${x.note ? '<br><span class="mut">' + esc(x.note) + '</span>' : ''}</span>${x.photo_path ? `<button class="g s" data-ph="${x.id}">📎 Photo</button>` : ''}</div>`).join('') || '<p class="mut">None.</p>';
 }
 $('spanel').onclick = async (e) => {
@@ -462,7 +464,7 @@ function alertFor(kind, row) {
   let title, body;
   if (kind === 'delivery') {
     if (row.status === 'failed') { if (!NOTE.failed) return; title = '⚠️ ' + who + ': not delivered'; body = row.shop_name + (row.reason ? ' · ' + row.reason : ''); }
-    else { if (!NOTE.delivery) return; title = '✓ ' + who + ' delivered'; body = row.shop_name + ' · ' + pf(row.psi, row.refs); }
+    else { if (!NOTE.delivery) return; title = '✓ ' + who + ' delivered'; body = row.shop_name + ' · ' + pf(row.psi, row.refs, row.tags); }
   } else if (kind === 'return') { if (!NOTE.ret) return; title = '↩ ' + who + ': return picked up'; body = row.shop_name + (row.note ? ' · ' + row.note : ''); }
   else if (kind === 'run') { if (!NOTE.run) return; title = '🚚 ' + who + ' confirmed the run'; body = (row.stops || 0) + ' stop' + (row.stops === 1 ? '' : 's') + ', ' + (row.psis || 0) + ' PSI' + (row.psis === 1 ? '' : 's') + (Array.isArray(row.detail) ? ': ' + row.detail.map((x) => x.shop_name).join(', ') : ''); }
   else return;

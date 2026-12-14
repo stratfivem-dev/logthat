@@ -1,4 +1,4 @@
-const C = 'dl-v32';
+const C = 'dl-v35';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
 self.addEventListener('fetch', (e) => {

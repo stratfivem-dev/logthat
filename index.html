@@ -1832,10 +1832,23 @@ const PERM_L={deliver:['Delivers parts','To deliver, Returns, Map and Log. Shows
 const permText=pm=>Object.keys(PERM_L).filter(k=>pm&&pm[k]).map(k=>PERM_L[k][0].toLowerCase()).join(', ')||'nothing yet';
 function roleOptions(co,full,cur){
   const D=ADM,out=Object.entries(ROLE_L).filter(([k])=>k!=='manager'||full||cur===k).map(([k,v])=>[k,v]);
-  (D.roles||[]).filter(r=>r.company_id===co&&(full||!r.perms.manage_people||cur==='custom:'+r.id)).forEach(r=>out.push(['custom:'+r.id,r.name]));
+  (D.roles||[]).filter(r=>r.company_id===co&&!r.builtin&&(full||!r.perms.manage_people||cur==='custom:'+r.id)).forEach(r=>out.push(['custom:'+r.id,r.name]));
   return out.map(([k,v])=>`<option value="${k}" ${k===cur?'selected':''}>${esc(v)}</option>`).join('');
 }
 const roleName=m=>m.role==='custom'?(((ADM.roles||[]).find(r=>r.id===m.role_id)||{}).name||'No role'):(ROLE_L[m.role]||m.role);
+// What a built-in role can do in this company (its own version, or the default)
+const builtinOf=(co,k)=>(ADM.roles||[]).find(r=>r.company_id===co&&r.builtin===k);
+function editBuiltin(co,k){
+  const own=builtinOf(co,k),pm=own?own.perms:BUILTIN_PERMS[k];
+  $('dlgbody').onclick=null;
+  $('dlgbody').innerHTML=`<b style="font-size:18px">${esc(ROLE_L[k])}</b><p class="mut" style="margin:4px 0 10px">Built-in role. Pick what ${esc(ROLE_L[k].toLowerCase())}s can do in this company.${own?' <b>Changed from the default.</b>':''}</p>
+    ${Object.entries(PERM_L).map(([pk,[t,d]])=>`<label class="ln" style="cursor:pointer;gap:12px"><span><b>${t}</b><br><span class="mut" style="font-size:13.5px">${d}</span></span><input type="checkbox" data-pk="${pk}" ${pm[pk]?'checked':''} style="width:22px;height:22px;margin:0;flex:none"></label>`).join('')}
+    <p class="mut" style="font-size:13.5px;margin:10px 0 0">Default: ${esc(permText(BUILTIN_PERMS[k]))}.</p>
+    <div class="row" style="margin-top:12px"><button id="ro-ok" style="flex:1">Save role</button>${own?'<button class="g" id="ro-reset">Reset to default</button>':''}<button class="g" id="ro-x">Cancel</button></div>`;
+  $('dlg').showModal();$('ro-x').onclick=()=>$('dlg').close();
+  $('ro-ok').onclick=()=>{const perms={};document.querySelectorAll('#dlgbody [data-pk]').forEach(x=>{if(x.checked)perms[x.dataset.pk]=true});if(!Object.keys(perms).length)return toast('Tick at least one thing this role can do.');$('dlg').close();admDo(null,()=>adm('save_role',{builtin:k,company_id:co,perms}),ROLE_L[k]+' saved. Everyone with it gets the change next time they open the app.')};
+  if($('ro-reset'))$('ro-reset').onclick=()=>{if(!confirm('Put '+ROLE_L[k]+' back to the default?'))return;$('dlg').close();admDo(null,()=>adm('reset_role',{builtin:k,company_id:co}),ROLE_L[k]+' is back to the default.')};
+}
 function editRole(co,id){
   const r=(ADM.roles||[]).find(x=>x.id===id)||{name:'',perms:{}};
   $('dlgbody').onclick=null;
@@ -1900,9 +1913,9 @@ function renderAdmin(){
     const brs=D.branches.filter(b=>(b.company_id||null)===c.id),admins=D.company_admins.filter(a=>a.company_id===c.id);
     return `<div class="card"><div class="row sp"><b class="adco">${esc(c.name)}</b>${c.id&&canCo(c.id)?`<button class="g s" data-a="rnco" data-id="${c.id}">Rename</button>`:''}</div>
       ${c.id?`<p class="mut" style="margin:6px 0 4px">Company admins: ${admins.map(a=>esc(a.email)).join(', ')||'none yet'}</p>`:''}
-      ${c.id?`<details class="adbr" data-br="roles-${c.id}" ${admOpen.has('roles-'+c.id)?'open':''}><summary><b>Roles</b> <span class="mut">· ${4+(D.roles||[]).filter(r=>r.company_id===c.id).length}</span></summary>
-        ${Object.entries(ROLE_L).map(([k,v])=>`<div class="adp"><div class="stn"><b>${v}</b><small>Built in · ${permText(BUILTIN_PERMS[k])}</small></div></div>`).join('')}
-        ${(D.roles||[]).filter(r=>r.company_id===c.id).map(r=>`<div class="adp"><div class="stn"><b>${esc(r.name)}</b><small>${permText(r.perms)} · ${D.members.filter(m=>m.role_id===r.id).length} people</small></div>${canCo(c.id)?`<button class="g s" data-a="role" data-co="${c.id}" data-id="${r.id}">Edit</button>`:''}</div>`).join('')}
+      ${c.id?`<details class="adbr" data-br="roles-${c.id}" ${admOpen.has('roles-'+c.id)?'open':''}><summary><b>Roles</b> <span class="mut">· ${4+(D.roles||[]).filter(r=>r.company_id===c.id&&!r.builtin).length}</span></summary>
+        ${Object.entries(ROLE_L).map(([k,v])=>{const own=builtinOf(c.id,k),n=D.members.filter(m=>m.role===k&&brs.some(b=>b.id===m.team_id)).length;return `<div class="adp"><div class="stn"><b>${v}</b><small>${own?'Built in, changed':'Built in'} · ${permText(own?own.perms:BUILTIN_PERMS[k])} · ${n} ${n===1?'person':'people'}</small></div>${canCo(c.id)?`<button class="g s" data-a="brole" data-co="${c.id}" data-k="${k}">Edit</button>`:''}</div>`}).join('')}
+        ${(D.roles||[]).filter(r=>r.company_id===c.id&&!r.builtin).map(r=>`<div class="adp"><div class="stn"><b>${esc(r.name)}</b><small>${permText(r.perms)} · ${D.members.filter(m=>m.role_id===r.id).length} people</small></div>${canCo(c.id)?`<button class="g s" data-a="role" data-co="${c.id}" data-id="${r.id}">Edit</button>`:''}</div>`).join('')}
         ${canCo(c.id)?`<button class="g s" data-a="role" data-co="${c.id}" style="margin-top:10px">＋ New role</button>`:''}
       </details>`:''}
       ${brs.map(b=>branch(b,c.id)).join('')||'<p class="mut">No branches yet.</p>'}
@@ -1924,6 +1937,7 @@ $('admbody').onclick=async e=>{
   if(a==='newco'){const name=$('ad-co').value.trim();if(!name)return toast('Type the company name.');return admDo(b,()=>adm('create_company',{name}),'Company added.')}
   if(a==='newbr'){const name=$('ad-br-'+id).value.trim();if(!name)return toast('Type the branch name.');return admDo(b,async()=>{const r=await adm('create_branch',{company_id:id,name});admOpen.add(r.id);return r},'Branch added.')}
   if(a==='role')return editRole(b.dataset.co,id);
+  if(a==='brole')return editBuiltin(b.dataset.co,b.dataset.k);
   if(a==='rnco'){const c=ADM.companies.find(x=>x.id===id);const v=await askText('Rename company',c&&c.name);if(v&&v.trim())admDo(null,()=>adm('rename',{kind:'company',id,name:v}),'Renamed.');return}
   if(a==='rnbr'){const x=ADM.branches.find(y=>y.id===id);const v=await askText('Rename branch',x&&x.name);if(v&&v.trim())admDo(null,()=>adm('rename',{kind:'branch',id,name:v}),'Renamed.');return}
   if(a==='key'){const v=await askText('Google key for this branch','', 'Paste the key (blank removes it)');if(v!==null)admDo(null,()=>adm('set_branch_key',{team_id:id,key:v}),v.trim()?'Key saved. Everyone in the branch gets it next time they open the app.':'Key removed.');return}

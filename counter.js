@@ -25,7 +25,8 @@ const chipHtml = (v) => parsePsi(v).map((n, k) => `<span class="chip">PSI-${n}<b
 // Built-in roles (custom roles come from the roles table)
 const BUILTIN = { driver: { deliver: true, stock: true }, rep: { round: true, stock: true }, counter: { counter: true, stock: true }, manager: { deliver: true, counter: true, stock: true, manage_people: true } };
 const ROLEP = {};
-const permsOf = (m) => (m.role === 'custom' ? ROLEP[m.role_id] || {} : BUILTIN[m.role] || {});
+// a company's own version of a built-in role, a custom role, or the default
+const permsOf = (m) => (m.role_id && ROLEP[m.role_id] ? ROLEP[m.role_id] : m.role === 'custom' ? {} : BUILTIN[m.role] || {});
 let ME = null, ALLM = [], MYT = [], TEAM = null, members = [], drivers = [], STOPS = [], DAYD = [], DAYP = [], KM = {};
 let FOLLOW = { open: [], done: [] };
 let shops = [], stock = [], picked = null, G = {}, day = dstr(Date.now()), view = 'live', timer = null, map = null, mk = [], iw = null, selShop = null;
